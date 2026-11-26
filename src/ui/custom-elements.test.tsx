@@ -2091,6 +2091,33 @@ describe('flow_view_sync resync', () => {
       expect(syncCalls).toHaveLength(1 + 5);
     });
 
+    it('a failed final retry with no further live event is re-synced after the cool-down', async () => {
+      await mountHarness();
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(2);
+      await fail(1);
+      await advance(1000);
+      await fail(2);
+      await advance(4000);
+      await fail(3);
+      await advance(16000);
+      expect(syncCalls).toHaveLength(5);
+      // A detach while the final retry is in flight, then nothing more
+      await emit(...detach(67, 1));
+      await advance(TOMBSTONE_RESYNC_MIN_INTERVAL_MS * 2);
+      await fail(4);
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      await advance(SYNC_COOLDOWN_MS - 1);
+      expect(syncCalls).toHaveLength(5);
+      await advance(1);
+      expect(syncCalls).toHaveLength(6);
+      await resolveSync(5, [], 67);
+      expect(harnessState?.revisions).toEqual({});
+      await advance(60000);
+      expect(syncCalls).toHaveLength(6);
+    });
+
     describe('a view id change or unmount with a pending request drops its response', () => {
       let idState: CustomElementsState | null;
       const IdHarness: React.FC<{ id: string }> = ({ id }) => {
