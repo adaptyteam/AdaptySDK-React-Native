@@ -7,3 +7,10 @@ export {
   type AdaptyFlowViewRef,
 } from './AdaptyFlowView';
 export * from './types';
+export type {
+  AdaptyCustomElementAsset,
+  AdaptyCustomElementConstraints,
+  AdaptyCustomElementProps,
+  AdaptyCustomElements,
+  AdaptyJsonObject,
+} from './custom-elements';
