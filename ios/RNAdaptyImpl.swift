@@ -207,7 +207,7 @@ public final class RNAdaptyImpl: NSObject {
             return
         }
         if method == "custom_element_send_message" {
-            Task { @MainActor in completion(Self.customElementSendMessage(args)) }
+            Task { @MainActor in Self.customElementSendMessage(args, completion: completion) }
             return
         }
         Task {
@@ -233,23 +233,28 @@ public final class RNAdaptyImpl: NSObject {
         return AdaptyCustomElementSlots.sync(viewId: viewId)
     }
 
-    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}}
+    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}};
+    // a send before the slot bind answers once the bind or its timeout settles it
     @MainActor
-    private static func customElementSendMessage(_ args: String) -> String {
+    private static func customElementSendMessage(_ args: String, completion: @escaping (String) -> Void) {
         guard let object = jsonObject(args),
               let viewId = object["view_id"] as? String,
               let instanceId = object["instance_id"] as? String,
               let attachSeq = (object["attach_seq"] as? NSNumber)?.intValue,
               let message = object["message"] as? [String: Any]
-        else { return #"{"success":false}"# }
+        else {
+            completion(#"{"success":false}"#)
+            return
+        }
         let arguments = message.mapValues { sendableJSON($0) }
-        let sent = AdaptyCustomElementSlots.sendMessage(
+        AdaptyCustomElementSlots.sendMessage(
             viewId: viewId,
             instanceId: instanceId,
             attachSeq: attachSeq,
             arguments: arguments
-        )
-        return sent ? #"{"success":true}"# : #"{"success":false}"#
+        ) { sent in
+            completion(sent ? #"{"success":true}"# : #"{"success":false}"#)
+        }
     }
 
     private static func sendableJSON(_ value: Any) -> any Sendable {
