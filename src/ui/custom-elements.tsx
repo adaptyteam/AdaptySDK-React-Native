@@ -155,6 +155,10 @@ const SLOT_PREFIX = 'adapty-custom-element:';
 export const SYNC_RETRY_DELAYS_MS = [1000, 4000, 16000] as const;
 /** Pause after the last retry failed. @internal */
 export const SYNC_COOLDOWN_MS = 16000;
+/** Tombstones above which a resync is requested to prune them. @internal */
+export const TOMBSTONE_RESYNC_THRESHOLD = 64;
+/** Minimum time between two tombstone resyncs. @internal */
+export const TOMBSTONE_RESYNC_MIN_INTERVAL_MS = 1000;
 
 /** @internal */
 export const EMPTY_CUSTOM_ELEMENTS_STATE: CustomElementsState = {
@@ -421,6 +425,10 @@ async function sendCustomElementMessage(
   }
 }
 
+// Ids of detached instances kept only as live revisions newer than the cursor
+const countTombstones = ({ records, revisions }: CustomElementsState) =>
+  Object.keys(revisions).filter(id => !(id in records)).length;
+
 type Session = {
   id: string;
   elements: CustomElementsState;
@@ -578,6 +586,41 @@ export function useFlowViewSession(
       subscription.remove();
     };
   }, [viewId, enabled, requestRef]);
+
+  // Tombstone pruning: a resync whose cursor covers them drops them. Not a
+  // hard cap: while syncs fail, tombstones keep accumulating
+  const pruneAtRef = useRef<{ id: string; at: number } | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Reads the committed state: also called by the trailing timer
+    const check = () => {
+      const current = sessionRef.current;
+      // Skipped until the initial sync resolves: it prunes them itself
+      if (current?.id !== viewId || current.elements.cursor === null) return;
+      if (countTombstones(current.elements) <= TOMBSTONE_RESYNC_THRESHOLD) {
+        return;
+      }
+      const last = pruneAtRef.current;
+      const wait =
+        last?.id === viewId
+          ? last.at + TOMBSTONE_RESYNC_MIN_INTERVAL_MS - Date.now()
+          : 0;
+      if (wait > 0) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          check();
+        }, wait);
+        return;
+      }
+      pruneAtRef.current = { id: viewId, at: Date.now() };
+      requestRef.current?.();
+    };
+    check();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [viewId, enabled, session, requestRef]);
 
   return enabled && session?.id === viewId && session.elements.cursor !== null
     ? session.elements
