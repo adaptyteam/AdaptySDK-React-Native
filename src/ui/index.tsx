@@ -12,5 +12,4 @@ export type {
   AdaptyCustomElementConstraints,
   AdaptyCustomElementProps,
   AdaptyCustomElements,
-  AdaptyJsonObject,
 } from './custom-elements';
