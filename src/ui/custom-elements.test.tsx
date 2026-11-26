@@ -62,6 +62,9 @@ import {
   CUSTOM_ELEMENT_STATE_EVENT,
   EMPTY_CUSTOM_ELEMENTS_STATE,
   parseRecord,
+  SYNC_COOLDOWN_MS,
+  SYNC_RETRY_DELAYS_MS,
+  useFlowViewSession,
 } from './custom-elements';
 
 type Deferred = {
@@ -216,6 +219,14 @@ describe('custom element reducer', () => {
     expect(replayed.revisions).toEqual({});
 
     expect(applyLiveRecord(replayed, record({ revision: 4 }))).toBe(replayed);
+  });
+
+  it('ignores a replay older than the applied cursor', () => {
+    const s = applyReplay(state(), {
+      records: [record({ revision: 8 })],
+      cursor: 10,
+    });
+    expect(applyReplay(s, { records: [], cursor: 9 })).toBe(s);
   });
 
   it('keeps per-instance thresholds: other instances do not move them', () => {
@@ -1505,5 +1516,292 @@ describe('custom element slot sizing', () => {
         }),
       });
     });
+  });
+});
+
+describe('flow_view_sync resync', () => {
+  const HARNESS_ID = 'v1';
+  const syncRef: React.MutableRefObject<(() => void) | null> = {
+    current: null,
+  };
+  let harnessState: CustomElementsState | null;
+  const Harness: React.FC = () => {
+    harnessState = useFlowViewSession(HARNESS_ID, true, syncRef);
+    return null;
+  };
+  const harness = (mode: 'visible' | 'hidden' = 'visible') => (
+    <React.Activity mode={mode}>
+      <Harness />
+    </React.Activity>
+  );
+  const view = (mode: 'visible' | 'hidden') => (
+    <React.Activity mode={mode}>
+      <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+    </React.Activity>
+  );
+  const SLOT = 'adapty-custom-element:i1:1';
+
+  const advance = (ms: number) =>
+    act(async () => {
+      jest.advanceTimersByTime(ms);
+    });
+  const fail = (index: number) =>
+    act(async () => syncCalls[index]!.reject(new Error('nope')));
+  const resolveRaw = (index: number, value: unknown) =>
+    act(async () => syncCalls[index]!.resolve(JSON.stringify(value)));
+  const requestSync = () => act(async () => syncRef.current!());
+  const reconnect = async () => {
+    await render(view('hidden'));
+    await render(view('visible'));
+  };
+  const microtasks = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+    });
+    harnessState = null;
+    syncRef.current = null;
+    warn = jest.spyOn(Log, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(async () => {
+    if (tree) await act(async () => tree!.unmount());
+    tree = undefined;
+    jest.useRealTimers();
+    warn.mockRestore();
+  });
+
+  it('exports the retry schedule', () => {
+    expect(SYNC_RETRY_DELAYS_MS).toEqual([1000, 4000, 16000]);
+    expect(SYNC_COOLDOWN_MS).toBe(16000);
+  });
+
+  it('a failed resync keeps replayed slots and the cursor', async () => {
+    await mountWithReplay([{ revision: 8 }], 10, view('visible'));
+    await reconnect();
+    expect(syncCalls).toHaveLength(2);
+    await fail(1);
+    expect(slotKeys()).toEqual([SLOT]);
+
+    await emit({ revision: 7, custom_id: 'stale' });
+    expect(lastProps().id).toBe('c1');
+    expect(nativeIds()).toEqual([`${SLOT}:8`]);
+  });
+
+  describe('a valid envelope with one malformed row is rejected as a whole', () => {
+    it.each<[string, Record<string, unknown>]>([
+      ['a non-numeric revision', { revision: 'x' }],
+      ['another view_id', { view_id: 'other:0' }],
+      ['a duplicate instance_id', { instance_id: 'i2' }],
+      ['attached: false', { attached: false }],
+      ['an empty instance_id', { instance_id: '' }],
+      ['attach_seq 0', { attach_seq: 0 }],
+      ['revision > cursor', { revision: 11 }],
+    ])('%s', async (_name, malformed) => {
+      await mountWithReplay(
+        [{ instance_id: 'i0', revision: 1 }],
+        5,
+        view('visible'),
+      );
+      await reconnect();
+      await resolveRaw(1, {
+        records: [
+          record({ instance_id: 'i1', revision: 2 }),
+          record({ instance_id: 'i2', custom_id: 'c2', revision: 3 }),
+          { ...record({ instance_id: 'i3', revision: 4 }), ...malformed },
+        ],
+        cursor: 10,
+      });
+      expect(slotKeys()).toEqual(['adapty-custom-element:i0:1']);
+
+      // Cursor unchanged: a revision above 5 is still accepted
+      await emit({ instance_id: 'i0', revision: 6 });
+      expect(nativeIds()).toEqual(['adapty-custom-element:i0:1:6']);
+    });
+  });
+
+  it('a missed detach is recovered by the retry after a failed reconnect', async () => {
+    await mountWithReplay([{ revision: 1 }], 1, view('visible'));
+    await render(view('hidden'));
+    await emit({ revision: 2, attached: false }); // missed while hidden
+    await render(view('visible'));
+    await fail(1);
+    expect(slotKeys()).toEqual([SLOT]);
+
+    await advance(1000);
+    expect(syncCalls).toHaveLength(3);
+    await resolveSync(2, [], 5);
+    expect(slotKeys()).toEqual([]);
+
+    // cursor === 5
+    await emit({ revision: 5 });
+    expect(slotKeys()).toEqual([]);
+    await emit({ revision: 6 });
+    expect(slotKeys()).toEqual([SLOT]);
+  });
+
+  it('one initial request plus three failed retries (1 s, 4 s, 16 s) enter the cool-down, and a call after it resumes', async () => {
+    await render(harness());
+    expect(syncCalls).toHaveLength(1);
+
+    await fail(0);
+    await advance(999);
+    expect(syncCalls).toHaveLength(1);
+    await advance(1);
+    expect(syncCalls).toHaveLength(2);
+
+    await fail(1);
+    await advance(3999);
+    expect(syncCalls).toHaveLength(2);
+    await advance(1);
+    expect(syncCalls).toHaveLength(3);
+
+    await fail(2);
+    await advance(15999);
+    expect(syncCalls).toHaveLength(3);
+    await advance(1);
+    expect(syncCalls).toHaveLength(4);
+
+    await fail(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    await advance(60000);
+    expect(syncCalls).toHaveLength(4);
+
+    // Resumes with a fresh retry schedule
+    await requestSync();
+    expect(syncCalls).toHaveLength(5);
+    await fail(4);
+    await advance(1000);
+    expect(syncCalls).toHaveLength(6);
+  });
+
+  it('a lower cursor resolved before React commits the previous replay arms backoff', async () => {
+    await render(harness());
+    await requestSync(); // demand during inFlight
+    await act(async () => {
+      syncCalls[0]!.resolve(JSON.stringify({ records: [], cursor: 10 }));
+      await microtasks();
+      expect(syncCalls).toHaveLength(2);
+      syncCalls[1]!.resolve(JSON.stringify({ records: [], cursor: 9 }));
+      await microtasks();
+    });
+    expect(harnessState?.cursor).toBe(10);
+
+    await advance(999);
+    expect(syncCalls).toHaveLength(2);
+    await advance(1);
+    expect(syncCalls).toHaveLength(3);
+  });
+
+  it('calls during in-flight failure, each backoff phase and the cool-down never bypass the backoff', async () => {
+    await render(harness());
+    await requestSync(); // inFlight: demand only
+    expect(syncCalls).toHaveLength(1);
+    await fail(0); // the retry consumes the demand
+    expect(syncCalls).toHaveLength(1);
+    await advance(999);
+    await requestSync(); // backoff: no effect
+    expect(syncCalls).toHaveLength(1);
+    await advance(1);
+    expect(syncCalls).toHaveLength(2);
+
+    await requestSync();
+    await fail(1);
+    await requestSync();
+    await advance(3999);
+    expect(syncCalls).toHaveLength(2);
+    await advance(1);
+    expect(syncCalls).toHaveLength(3);
+
+    await fail(2);
+    await requestSync();
+    await advance(15999);
+    expect(syncCalls).toHaveLength(3);
+    await advance(1);
+    expect(syncCalls).toHaveLength(4);
+
+    await fail(3); // cool-down
+    await requestSync();
+    await requestSync();
+    await advance(SYNC_COOLDOWN_MS - 1);
+    expect(syncCalls).toHaveLength(4);
+    await advance(1);
+    expect(syncCalls).toHaveLength(5);
+
+    // The cool-down reset the schedule
+    await fail(4);
+    await advance(1000);
+    expect(syncCalls).toHaveLength(6);
+  });
+
+  it('a lower-cursor response counts as a failed reconciliation and is retried', async () => {
+    await render(harness());
+    await resolveSync(0, [{ revision: 1 }], 10);
+    expect(harnessState?.cursor).toBe(10);
+
+    await requestSync();
+    await resolveSync(1, [], 9);
+    expect(harnessState?.cursor).toBe(10);
+    expect(Object.keys(harnessState!.records)).toEqual(['i1']);
+
+    await advance(1000);
+    expect(syncCalls).toHaveLength(3);
+    await resolveSync(2, [], 12);
+    expect(harnessState).toMatchObject({ cursor: 12, records: {} });
+  });
+
+  it('cleanup with an armed retry timer starts no request', async () => {
+    await render(harness());
+    await fail(0);
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    await advance(60000);
+    expect(syncCalls).toHaveLength(1);
+  });
+
+  it('a failed first sync releases the gate and keeps live records', async () => {
+    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    currentViewId = syncCalls[0]!.viewId;
+    await emit({ revision: 1 });
+    expect(hosts()).toHaveLength(0);
+    await fail(0);
+
+    expect(hosts()).toHaveLength(1);
+    expect(slotKeys()).toEqual([SLOT]);
+  });
+
+  describe('{error} and a cursor that is not a non-negative safe integer are failures', () => {
+    it.each<[string, Record<string, unknown>]>([
+      ['{error}', { error: 'boom', records: [], cursor: 3 }],
+      ['cursor -1', { records: [], cursor: -1 }],
+      ['cursor 1.5', { records: [], cursor: 1.5 }],
+      ['cursor 2 ** 53', { records: [], cursor: 2 ** 53 }],
+      ["cursor '3'", { records: [], cursor: '3' }],
+    ])('%s', async (_name, response) => {
+      await render(harness());
+      await resolveRaw(0, response);
+      // First-sync fallback, then a retry
+      expect(harnessState).toEqual({ cursor: 0, records: {}, revisions: {} });
+      await advance(1000);
+      expect(syncCalls).toHaveLength(2);
+    });
+  });
+
+  it('concurrent requests are coalesced into one extra sync', async () => {
+    await render(harness());
+    await requestSync();
+    await requestSync();
+    await requestSync();
+    expect(syncCalls).toHaveLength(1);
+
+    await resolveSync(0, [], 1);
+    expect(syncCalls).toHaveLength(2);
+    await resolveSync(1, [], 2);
+    await advance(60000);
+    expect(syncCalls).toHaveLength(2);
+    expect(harnessState?.cursor).toBe(2);
   });
 });

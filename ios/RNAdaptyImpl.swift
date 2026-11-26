@@ -224,11 +224,11 @@ public final class RNAdaptyImpl: NSObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n}
+    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n}, {"error": "..."} for invalid args
     @MainActor
     private static func flowViewSync(_ args: String) -> String {
         guard let viewId = jsonObject(args)?["view_id"] as? String else {
-            return AdaptyCustomElementInstance.json(AdaptyCustomElementSlots.emptySyncPayload())
+            return AdaptyCustomElementInstance.json(["error": "flow_view_sync: invalid args"])
         }
         return AdaptyCustomElementSlots.sync(viewId: viewId)
     }
