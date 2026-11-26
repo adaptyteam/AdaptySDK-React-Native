@@ -6,6 +6,7 @@
 
 RCT_EXPORT_VIEW_PROPERTY(viewId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(flowJson, NSString)
+RCT_EXPORT_VIEW_PROPERTY(customElementTypes, NSArray)
 
 @end
 #endif
