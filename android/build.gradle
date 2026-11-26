@@ -132,8 +132,8 @@ dependencies {
     api platform('io.adapty:adapty-bom:4.6.0')
     implementation 'io.adapty:android-sdk'
     // POC: local custom elements build (AdaptySDK-Android feat/custom-elements-poc) from mavenLocal
-    implementation('io.adapty:android-ui') { version { strictly '4.4.1-ce.3' } }
-    implementation('io.adapty.internal:crossplatform') { version { strictly '4.4.1-ce.3' } }
+    implementation('io.adapty:android-ui') { version { strictly '4.4.2-ce.1' } }
+    implementation('io.adapty.internal:crossplatform') { version { strictly '4.4.2-ce.1' } }
 
     // Compatible with older and newer RN
     //noinspection GradleDynamicVersion
