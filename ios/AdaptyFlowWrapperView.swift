@@ -10,7 +10,10 @@ public final class AdaptyFlowWrapperView: UIView {
     // Invalidate in-flight loads at once: the setup itself is deferred
     @objc(viewId) public var viewId: NSString = "NO_ID" as NSString {
         didSet {
+            guard viewId != oldValue else { return }
             setupGeneration += 1
+            // A new id is a new configuration: release everything of the old one
+            teardown()
             scheduleSetup()
         }
     }
@@ -22,13 +25,26 @@ public final class AdaptyFlowWrapperView: UIView {
         }
     }
 
+    /// `custom_type`s JS renders; empty means no per-view resolver
+    @objc(customElementTypes) public var customElementTypes: [String] = [] {
+        didSet {
+            setupGeneration += 1
+            scheduleSetup()
+        }
+    }
+
     private var setupScheduled = false
+    private var setupTask: Task<Void, Never>?
+    private var customElementHost: AdaptyCustomElementHost?
+    private var isDisposed = false
+
     private func scheduleSetup() {
-        guard !setupScheduled else { return }
+        guard !setupScheduled, !isDisposed else { return }
         setupScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.setupScheduled = false
+            guard !self.isDisposed else { return }
             self.setupView()
         }
     }
@@ -44,12 +60,35 @@ public final class AdaptyFlowWrapperView: UIView {
     // Below iOS 16 the error is reported once per view id
     private var reportedUnsupportedViewId: String?
 
+    /// Cancels setup and closes the custom element host of the current configuration
+    private func teardown() {
+        setupTask?.cancel()
+        setupTask = nil
+        if let host = customElementHost {
+            AdaptyCustomElementSlots.close(host)
+            customElementHost = nil
+        }
+        cleanupChild()
+    }
+
+    /// Host drop (Fabric `invalidate`): nothing of this view may register afterwards
+    @objc(dispose)
+    public func dispose() {
+        isDisposed = true
+        teardown()
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        customElementHost?.updateWidth(bounds.width)
+    }
+
     private func setupView() {
         setupGeneration += 1
         let generation = setupGeneration
 
-        // Clean up existing child view to prevent memory leaks
-        cleanupChild()
+        // Every setup starts a new configuration
+        teardown()
 
         let json = flowJson as String
         let id = viewId as String
@@ -69,10 +108,22 @@ public final class AdaptyFlowWrapperView: UIView {
             return
         }
 
-        Task { @MainActor [weak self] in
-            do {
-                let config = try await AdaptyPlugin.getFlowViewConfiguration(withJson: json)
+        var resolver: AdaptyRNCustomElementsResolver?
+        if !customElementTypes.isEmpty {
+            let host = AdaptyCustomElementSlots.open(viewId: id, types: Set(customElementTypes))
+            customElementHost = host
+            host.updateWidth(bounds.width)
+            resolver = AdaptyRNCustomElementsResolver(host: host)
+        }
 
+        setupTask = Task { @MainActor [weak self] in
+            do {
+                let config = try await AdaptyPlugin.getFlowViewConfiguration(
+                    withJson: json,
+                    customElementsResolver: resolver
+                )
+
+                // The host may be dropped or reconfigured while awaiting
                 guard let self, self.isCurrentSetup(generation, id) else { return }
 
                 let handler = SwiftAdaptyPluginEventHandler { event in
@@ -112,10 +163,15 @@ public final class AdaptyFlowWrapperView: UIView {
     }
 
     private func isCurrentSetup(_ generation: Int, _ id: String) -> Bool {
-        setupGeneration == generation && (viewId as String) == id
+        !Task.isCancelled && !isDisposed && setupGeneration == generation && (viewId as String) == id
     }
 
     deinit {
+        setupTask?.cancel()
+        // Paper has no invalidate; Fabric already closed it in dispose()
+        if let host = customElementHost {
+            Task { @MainActor in AdaptyCustomElementSlots.close(host) }
+        }
         cleanupChild()
     }
 

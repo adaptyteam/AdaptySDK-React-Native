@@ -34,8 +34,10 @@ Pod::Spec.new do |s|
     s.dependency 'AdaptyUI', adapty_ios_version
     s.dependency 'AdaptyPlugin', adapty_ios_version
   elsif defined?(spm_dependency)
+    # POC: ADAPTY_IOS_SDK_PATH points SPM at a local AdaptySDK-iOS checkout
+    adapty_ios_local_path = ENV['ADAPTY_IOS_SDK_PATH']
     spm_dependency(s,
-      url: 'https://github.com/adaptyteam/AdaptySDK-iOS.git',
+      url: (adapty_ios_local_path && File.exist?(adapty_ios_local_path)) ? File.expand_path(adapty_ios_local_path) : 'https://github.com/adaptyteam/AdaptySDK-iOS.git',
       requirement: { kind: 'exactVersion', version: adapty_ios_version },
       products: ['Adapty', 'AdaptyUI', 'AdaptyPlugin']
     )

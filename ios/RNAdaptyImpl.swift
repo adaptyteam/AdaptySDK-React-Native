@@ -7,6 +7,7 @@ enum Log {
     typealias Category = AdaptyPlugin.LogCategory
 
     static let wrapper = Category(subsystem: "io.adapty.react", name: "wrapper")
+    static let customElements = Category(subsystem: "io.adapty.react", name: "custom_elements")
 }
 
 // Swift side of the RNAdapty module; RNAdapty.mm declares this interface by hand,
@@ -81,6 +82,7 @@ public final class RNAdaptyImpl: NSObject {
             "onboarding_on_state_updated_action",
             "on_installation_details_success",
             "on_installation_details_fail",
+            "flow_view_custom_element_state",
         ]
     }
 
@@ -115,13 +117,30 @@ public final class RNAdaptyImpl: NSObject {
 
     // Wrapper events that arrived before JS subscribed; guarded by pendingLock
     private static let pendingLock = NSLock()
-    private static var pendingEvents: [AdaptyPluginEvent] = []
+    private static var pendingEvents: [PendingEvent] = []
     private static let pendingEventsLimit = 32
+
+    private enum PendingEvent {
+        case plugin(AdaptyPluginEvent)
+        case raw(name: String, body: String)
+
+        var id: String {
+            switch self {
+            case let .plugin(event): event.id
+            case let .raw(name, _): name
+            }
+        }
+    }
+
     // Number of created instances; guarded by pendingLock
     private static var instanceCount = 0
 
     // Called synchronously from wrapper event handlers on any thread
     static func emitPluginEvent(_ event: AdaptyPluginEvent) {
+        emit(.plugin(event))
+    }
+
+    private static func emit(_ event: PendingEvent) {
         pendingLock.lock()
         defer { pendingLock.unlock() }
 
@@ -140,20 +159,31 @@ public final class RNAdaptyImpl: NSObject {
         Log.wrapper.verbose("[RNAdapty] Queueing event (\(reason)): \(event.id)")
     }
 
+    // POC: events that do not go through AdaptyPlugin (custom elements); same
+    // lock and queue as plugin events, so their relative order is kept
+    static func emitRawEvent(_ name: String, _ body: String) {
+        emit(.raw(name: name, body: body))
+    }
+
     // Public AdaptyPlugin handler path; drops events while nobody listens
     private func handlePluginEvent(_ event: AdaptyPluginEvent) {
         guard hasListeners else { return }
-        send(event)
+        send(.plugin(event))
     }
 
     // Sends without checking listeners; buffer paths call it under pendingLock
-    private func send(_ event: AdaptyPluginEvent) {
-        Log.wrapper.info("[RNAdapty] Forwarding event: \(event.id)")
-        do {
-            let eventBody = try event.asAdaptyJsonData.asAdaptyJsonString
-            self.sendEvent(event.id, eventBody)
-        } catch {
-            Log.wrapper.error("[RNAdapty] Serialize error \(event.id): \(error)")
+    private func send(_ event: PendingEvent) {
+        switch event {
+        case let .plugin(event):
+            Log.wrapper.info("[RNAdapty] Forwarding event: \(event.id)")
+            do {
+                let eventBody = try event.asAdaptyJsonData.asAdaptyJsonString
+                self.sendEvent(event.id, eventBody)
+            } catch {
+                Log.wrapper.error("[RNAdapty] Serialize error \(event.id): \(error)")
+            }
+        case let .raw(name, body):
+            self.sendEvent(name, body)
         }
     }
 
@@ -170,12 +200,66 @@ public final class RNAdaptyImpl: NSObject {
         args: String,
         completion: @escaping (String) -> Void
     ) {
+        // POC: custom element methods answer with raw JSON, not an AdaptyPlugin response.
+        // `handle` runs on the module method queue after earlier `addListener` calls (flow_view_sync barrier)
+        if method == "flow_view_sync" {
+            Task { @MainActor in completion(Self.flowViewSync(args)) }
+            return
+        }
+        if method == "custom_element_send_message" {
+            Task { @MainActor in completion(Self.customElementSendMessage(args)) }
+            return
+        }
         Task {
             let response = await AdaptyPlugin.execute(
                 method: method,
                 withJson: args
             )
             completion(response.asAdaptyJsonString)
+        }
+    }
+
+    private static func jsonObject(_ args: String) -> [String: Any]? {
+        guard let data = args.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n}
+    @MainActor
+    private static func flowViewSync(_ args: String) -> String {
+        guard let viewId = jsonObject(args)?["view_id"] as? String else {
+            return AdaptyCustomElementInstance.json(AdaptyCustomElementSlots.emptySyncPayload())
+        }
+        return AdaptyCustomElementSlots.sync(viewId: viewId)
+    }
+
+    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}}
+    @MainActor
+    private static func customElementSendMessage(_ args: String) -> String {
+        guard let object = jsonObject(args),
+              let viewId = object["view_id"] as? String,
+              let instanceId = object["instance_id"] as? String,
+              let attachSeq = (object["attach_seq"] as? NSNumber)?.intValue,
+              let message = object["message"] as? [String: Any]
+        else { return #"{"success":false}"# }
+        let arguments = message.mapValues { sendableJSON($0) }
+        let sent = AdaptyCustomElementSlots.sendMessage(
+            viewId: viewId,
+            instanceId: instanceId,
+            attachSeq: attachSeq,
+            arguments: arguments
+        )
+        return sent ? #"{"success":true}"# : #"{"success":false}"#
+    }
+
+    private static func sendableJSON(_ value: Any) -> any Sendable {
+        switch value {
+        case let value as String: return value
+        case let value as NSNumber:
+            return CFGetTypeID(value) == CFBooleanGetTypeID() ? value.boolValue : value.doubleValue
+        case let value as [Any]: return value.map { sendableJSON($0) }
+        case let value as [String: Any]: return value.mapValues { sendableJSON($0) }
+        default: return NSNull()
         }
     }
 }
