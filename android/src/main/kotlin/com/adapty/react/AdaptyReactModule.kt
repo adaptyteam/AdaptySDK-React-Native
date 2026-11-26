@@ -77,14 +77,18 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n} taken together on the UI thread
+    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n} taken together on the UI thread,
+    // {"error": "..."} for invalid args or a failure
     private fun flowViewSync(args: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             val payload = runCatching {
                 val viewId = org.json.JSONObject(args).get("view_id") as? String
-                viewId?.let(AdaptyCustomElementSlots::sync)
-            }.getOrNull()
-            promise.resolve(payload ?: emptySync())
+                    ?: error("view_id is not a string")
+                AdaptyCustomElementSlots.sync(viewId)
+            }.getOrElse { failure ->
+                org.json.JSONObject().put("error", failure.message ?: failure.toString()).toString()
+            }
+            promise.resolve(payload)
         }
     }
 

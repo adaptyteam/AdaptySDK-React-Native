@@ -141,7 +141,11 @@ export const CUSTOM_ELEMENT_STATE_EVENT = 'flow_view_custom_element_state';
 const SYNC_METHOD = 'flow_view_sync';
 const SEND_MESSAGE_METHOD = 'custom_element_send_message';
 const SLOT_PREFIX = 'adapty-custom-element:';
-const EMPTY_SYNC: FlowViewSyncResult = { records: [], cursor: 0 };
+
+/** Delays of the retries after a failed `flow_view_sync`. @internal */
+export const SYNC_RETRY_DELAYS_MS = [1000, 4000, 16000] as const;
+/** Pause after the last retry failed. @internal */
+export const SYNC_COOLDOWN_MS = 16000;
 
 /** @internal */
 export const EMPTY_CUSTOM_ELEMENTS_STATE: CustomElementsState = {
@@ -194,7 +198,8 @@ export function applyLiveRecord(
 
 /**
  * Applies the replay: authoritative up to `cursor`, live records and
- * tombstones newer than it survive.
+ * tombstones newer than it survive. A replay older than the applied cursor
+ * is ignored.
  * @internal
  */
 export function applyReplay(
@@ -202,6 +207,7 @@ export function applyReplay(
   replay: FlowViewSyncResult,
 ): CustomElementsState {
   const { cursor } = replay;
+  if (state.cursor !== null && cursor < state.cursor) return state;
   let records: Record<string, CustomElementRecord> = {};
   replay.records.forEach(record => {
     if (record.attached) records[record.instance_id] = record;
@@ -243,6 +249,9 @@ const parseSnapshot = (value: unknown): CustomElementSnapshot | undefined => {
   };
 };
 
+const isPositiveInt = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 1;
+
 const isOfferWidth = (value: unknown): value is number | null =>
   value === null ||
   (typeof value === 'number' && Number.isFinite(value) && value >= 0);
@@ -269,11 +278,12 @@ export function parseRecord(raw: unknown): CustomElementRecord | null {
   if (
     typeof view_id !== 'string' ||
     typeof instance_id !== 'string' ||
+    instance_id === '' ||
     typeof custom_id !== 'string' ||
     typeof custom_type !== 'string' ||
-    typeof revision !== 'number' ||
+    !isPositiveInt(revision) ||
     typeof attached !== 'boolean' ||
-    typeof attach_seq !== 'number'
+    !isPositiveInt(attach_seq)
   ) {
     return null;
   }
@@ -314,14 +324,46 @@ export const parsePayload = (raw: string | null): unknown => {
 const nativeModule = () =>
   TurboModuleRegistry.get<NativeRNAdaptySpec>('RNAdapty');
 
+// A complete replay of `viewId`: any malformed row rejects it as a whole.
+// Native lists attached instances only
+const parseReplay = (
+  value: unknown,
+  viewId: string,
+): FlowViewSyncResult | string => {
+  if (!isObject(value)) return 'not an object';
+  if ('error' in value) return `error: ${String(value['error'])}`;
+  const { records: rows, cursor } = value;
+  if (!Array.isArray(rows)) return 'records is not an array';
+  if (!Number.isSafeInteger(cursor) || (cursor as number) < 0) {
+    return `invalid cursor ${String(cursor)}`;
+  }
+  const records: CustomElementRecord[] = [];
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const record = parseRecord(row);
+    if (
+      !record ||
+      record.view_id !== viewId ||
+      !record.attached ||
+      record.revision > (cursor as number) ||
+      ids.has(record.instance_id)
+    ) {
+      return `malformed record ${JSON.stringify(row)}`;
+    }
+    ids.add(record.instance_id);
+    records.push(record);
+  }
+  return { records, cursor: cursor as number };
+};
+
 /**
- * Event barrier and replay of one configuration. Never rejects: any failure
- * resolves an empty replay so the host still mounts.
+ * Event barrier and replay of one configuration. Never rejects: resolves
+ * `null` on any failure, an incomplete replay included.
  * @internal
  */
 export async function flowViewSync(
   viewId: string,
-): Promise<FlowViewSyncResult> {
+): Promise<FlowViewSyncResult | null> {
   const log = new LogContext().bridge({ methodName: SYNC_METHOD });
   log.start(() => ({ viewId }));
   try {
@@ -330,27 +372,15 @@ export async function flowViewSync(
     const response = await module.handle(SYNC_METHOD, {
       args: JSON.stringify({ view_id: viewId }),
     });
-    const value = parseJson(response);
-    if (
-      !isObject(value) ||
-      !Array.isArray(value['records']) ||
-      typeof value['cursor'] !== 'number'
-    ) {
-      throw new Error(
-        `Unexpected ${SYNC_METHOD} response: ${String(response)}`,
-      );
+    const replay = parseReplay(parseJson(response), viewId);
+    if (typeof replay === 'string') {
+      throw new Error(`Unexpected ${SYNC_METHOD} response: ${replay}`);
     }
-    const records = value['records']
-      .map(parseRecord)
-      .filter(
-        (record): record is CustomElementRecord =>
-          record !== null && record.view_id === viewId,
-      );
-    log.success(() => ({ viewId, count: records.length }));
-    return { records, cursor: value['cursor'] };
+    log.success(() => ({ viewId, count: replay.records.length }));
+    return replay;
   } catch (error) {
     log.failed(() => ({ viewId, error }));
-    return EMPTY_SYNC;
+    return null;
   }
 }
 
@@ -403,6 +433,11 @@ type Session = {
  * process-global and the sync cursor is the current counter, so the replay and
  * the new host's records replace the old instances without a reset here.
  *
+ * Syncs go through one coordinator per effect run (`syncRef` while it is
+ * active): at most one request in flight, calls meanwhile coalesce into one
+ * more; a failed or older replay keeps the state and is retried after
+ * `SYNC_RETRY_DELAYS_MS`, then rests for `SYNC_COOLDOWN_MS`.
+ *
  * Call after the flow event subscription in the same component: effects run
  * in declaration order, so the sync goes out after both subscriptions.
  *
@@ -411,8 +446,16 @@ type Session = {
 export function useFlowViewSession(
   viewId: string,
   enabled: boolean,
+  syncRef?: React.MutableRefObject<(() => void) | null>,
 ): CustomElementsState | null {
   const [session, setSession] = useState<Session | null>(null);
+  const ownSyncRef = useRef<(() => void) | null>(null);
+  const requestRef = syncRef ?? ownSyncRef;
+  // Latest committed session: seeds the watermark of a same-id re-run
+  const sessionRef = useRef<Session | null>(null);
+  useEffect(() => {
+    sessionRef.current = session;
+  });
 
   useEffect(() => {
     if (!enabled) return;
@@ -439,15 +482,93 @@ export function useFlowViewSession(
       },
     );
 
-    void flowViewSync(viewId).then(replay => {
-      if (active) update(state => applyReplay(state, replay));
-    });
+    const retained = sessionRef.current;
+    let acceptedCursor =
+      retained?.id === viewId ? retained.elements.cursor : null;
+    let phase: 'idle' | 'inFlight' | 'backoff' | 'cooldown' = 'idle';
+    let demand = false;
+    let retryIndex = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const arm = (delay: number, fire: () => void) => {
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (active) fire();
+      }, delay);
+    };
+
+    const start = () => {
+      phase = 'inFlight';
+      void flowViewSync(viewId).then(settle);
+    };
+
+    // Serves a call that arrived meanwhile, otherwise goes idle
+    const resume = () => {
+      if (demand) {
+        demand = false;
+        start();
+      } else {
+        phase = 'idle';
+      }
+    };
+
+    const settle = (replay: FlowViewSyncResult | null) => {
+      if (!active) return;
+      // Advanced before the update commits: a lower reply in between fails
+      if (
+        replay &&
+        (acceptedCursor === null || replay.cursor >= acceptedCursor)
+      ) {
+        acceptedCursor = replay.cursor;
+        update(state => applyReplay(state, replay));
+        retryIndex = 0;
+        resume();
+        return;
+      }
+
+      // First-sync fallback: release the gate, keep live records
+      update(state =>
+        state.cursor === null
+          ? applyReplay(state, { records: [], cursor: 0 })
+          : state,
+      );
+      demand = false;
+      const delay = SYNC_RETRY_DELAYS_MS[retryIndex];
+      if (delay !== undefined) {
+        retryIndex += 1;
+        phase = 'backoff';
+        arm(delay, start);
+        return;
+      }
+      Log.warn(
+        'useFlowViewSession',
+        () => `${SYNC_METHOD} keeps failing, retrying after a cool-down`,
+        () => ({ viewId, cooldownMs: SYNC_COOLDOWN_MS }),
+      );
+      phase = 'cooldown';
+      arm(SYNC_COOLDOWN_MS, () => {
+        retryIndex = 0;
+        resume();
+      });
+    };
+
+    const requestSync = () => {
+      if (!active) return;
+      if (phase === 'idle') start();
+      else if (phase === 'inFlight' || phase === 'cooldown') demand = true;
+      // backoff: the armed retry consumes the call
+    };
+
+    requestRef.current = requestSync;
+    requestSync();
 
     return () => {
       active = false;
+      if (timer !== undefined) clearTimeout(timer);
+      if (requestRef.current === requestSync) requestRef.current = null;
       subscription.remove();
     };
-  }, [viewId, enabled]);
+  }, [viewId, enabled, requestRef]);
 
   return enabled && session?.id === viewId && session.elements.cursor !== null
     ? session.elements
