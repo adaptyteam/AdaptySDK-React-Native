@@ -2,6 +2,7 @@ import React, {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,14 +11,9 @@ import { TurboModuleRegistry, View, type ViewStyle } from 'react-native';
 import { $bridge } from '@/bridge';
 import { Log, LogContext } from '@/logger';
 import type { Spec as NativeRNAdaptySpec } from '@/specs/NativeRNAdapty';
+import type { AdaptyFlowMessage } from './types';
 
 // POC: custom elements of an embedded flow rendered by React Native.
-
-/**
- * A JSON object, e.g. a message a custom element sends to the flow script.
- * @public
- */
-export type AdaptyJsonObject = { [key: string]: unknown };
 
 /**
  * An asset the configuration declared for a custom element.
@@ -35,7 +31,8 @@ export type AdaptyCustomElementAsset =
  */
 export interface AdaptyCustomElementConstraints {
   /**
-   * Width limit in dp: the element is never laid out wider.
+   * Width limit in dp: the slot's cap. A component that sets a larger width
+   * on its own views is not limited by it.
    * `undefined` when no limit is known: the flow sets none, or it has not offered a width yet.
    * The content width is used; a number may follow.
    */
@@ -69,10 +66,18 @@ export interface AdaptyCustomElementProps {
   constraints: AdaptyCustomElementConstraints;
   /**
    * Sends `customElementMsg` to the flow script on behalf of this element.
-   * Resolves `true` when the SDK context of the active slot took the message,
-   * `false` after the slot mount ended or on any failure.
+   * The message is serialised as JSON: `NaN` and `±Infinity` become `null`.
+   *
+   * Resolves `true` when the SDK context of the bound slot took the message;
+   * the SDK may still drop it. Resolves `false` after the slot mount ended or
+   * on any failure.
+   *
+   * The callback belongs to the slot mount: it survives a same-key component
+   * swap. Mount effects may send, also after `<Activity>` show and in both
+   * StrictMode runs; a send from a child layout effect after `<Activity>`
+   * show resolves `false`.
    */
-  sendMessage: (message: AdaptyJsonObject) => Promise<boolean>;
+  sendMessage: (message: AdaptyFlowMessage) => Promise<boolean>;
 }
 
 /**
@@ -388,7 +393,7 @@ async function sendCustomElementMessage(
   viewId: string,
   instanceId: string,
   attachSeq: number,
-  message: AdaptyJsonObject,
+  message: AdaptyFlowMessage,
 ): Promise<boolean> {
   const log = new LogContext().bridge({ methodName: SEND_MESSAGE_METHOD });
   log.start(() => ({ viewId, instanceId, attachSeq }));
@@ -595,10 +600,11 @@ const CustomElementSlot = memo<SlotProps>(({ viewId, record, Component }) => {
   const rawPayload = snapshot.payload;
   const payload = useMemo(() => parsePayload(rawPayload), [rawPayload]);
 
-  // The slot mount bounds sendMessage: false once it ended. Starts true so
-  // child mount effects (run before this one) can already send
+  // The slot mount bounds sendMessage: false once it ended. A layout effect,
+  // so child passive effects on re-show see it set. Starts true so child
+  // effects of the first mount (run before this one) can already send
   const mounted = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -606,7 +612,7 @@ const CustomElementSlot = memo<SlotProps>(({ viewId, record, Component }) => {
   }, []);
 
   const sendMessage = useCallback(
-    async (message: AdaptyJsonObject): Promise<boolean> => {
+    async (message: AdaptyFlowMessage): Promise<boolean> => {
       if (!mounted.current) return false;
       return sendCustomElementMessage(viewId, instance_id, attach_seq, message);
     },

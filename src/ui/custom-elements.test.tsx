@@ -12,7 +12,10 @@ import type {
   CustomElementRecord,
   CustomElementsState,
 } from './custom-elements';
-import type { NativeAdaptyFlowViewProps } from './types';
+import type {
+  AdaptyFlowMessageValue,
+  NativeAdaptyFlowViewProps,
+} from './types';
 import { Log, LogScope } from '@/logger';
 
 jest.mock('@/coders/factory', () => ({
@@ -865,7 +868,7 @@ describe('custom elements of AdaptyFlowView', () => {
 
   it('resolves false when the message cannot be serialised or the module is missing', async () => {
     await mountWithReplay([{ revision: 1 }], 1);
-    const cyclic: Record<string, unknown> = {};
+    const cyclic: Record<string, AdaptyFlowMessageValue> = {};
     cyclic['self'] = cyclic;
     await expect(lastProps().sendMessage(cyclic)).resolves.toBe(false);
 
@@ -1515,6 +1518,127 @@ describe('custom element slot sizing', () => {
           message: { a: 1 },
         }),
       });
+    });
+
+    let results: Promise<boolean>[];
+    const settled = () => Promise.all(results);
+    const EffectSender: React.FC<AdaptyCustomElementProps> = ({
+      sendMessage,
+    }) => {
+      useEffect(() => {
+        results.push(sendMessage({ from: 'effect' }));
+      }, [sendMessage]);
+      return <View />;
+    };
+    const LayoutSender: React.FC<AdaptyCustomElementProps> = ({
+      sendMessage,
+    }) => {
+      useLayoutEffect(() => {
+        results.push(sendMessage({ from: 'layout' }));
+      }, [sendMessage]);
+      return <View />;
+    };
+    const activityView = (
+      mode: 'visible' | 'hidden',
+      Component: React.ComponentType<AdaptyCustomElementProps>,
+    ) => (
+      <React.Activity mode={mode}>
+        <AdaptyFlowView flow={flowA()} customElements={{ card: Component }} />
+      </React.Activity>
+    );
+
+    beforeEach(() => {
+      results = [];
+    });
+
+    it('sends from a mount effect after <Activity> show with a retained slot', async () => {
+      await mountWithReplay(
+        [{ revision: 1 }],
+        1,
+        activityView('visible', EffectSender),
+      );
+      await render(activityView('hidden', EffectSender));
+      await render(activityView('visible', EffectSender));
+      // Same slot mount: the replay keeps it
+      await resolveSync(1, [{ revision: 1 }], 1);
+      expect(slotKeys()).toEqual(['adapty-custom-element:i1:1']);
+      await expect(settled()).resolves.toEqual([true, true]);
+    });
+
+    it('sends from both StrictMode effect runs', async () => {
+      await mountWithReplay(
+        [{ revision: 1 }],
+        1,
+        <React.StrictMode>
+          <AdaptyFlowView
+            flow={flowA()}
+            customElements={{ card: EffectSender }}
+          />
+        </React.StrictMode>,
+      );
+      expect(slotKeys()).toEqual(['adapty-custom-element:i1:1']);
+      await expect(settled()).resolves.toEqual([true, true]);
+    });
+
+    // Documented limit: child layout effects run before the slot's one
+    it('a child layout effect on re-show gets false', async () => {
+      await mountWithReplay(
+        [{ revision: 1 }],
+        1,
+        activityView('visible', LayoutSender),
+      );
+      await render(activityView('hidden', LayoutSender));
+      await render(activityView('visible', LayoutSender));
+      await expect(settled()).resolves.toEqual([true, false]);
+    });
+
+    it('a saved callback called from a sibling layout effect during slot deletion resolves false without a bridge call', async () => {
+      let saved: AdaptyCustomElementProps['sendMessage'] | undefined;
+      const Saver: React.FC<AdaptyCustomElementProps> = ({ sendMessage }) => {
+        saved = sendMessage;
+        return <View />;
+      };
+      const Sibling: React.FC<{ phase: number }> = ({ phase }) => {
+        useLayoutEffect(() => {
+          if (phase === 2) results.push(saved!({ from: 'sibling' }));
+        }, [phase]);
+        return null;
+      };
+      const flow = (
+        <AdaptyFlowView flow={flowA()} customElements={{ card: Saver }} />
+      );
+
+      await mountWithReplay(
+        [{ revision: 1 }],
+        1,
+        <>
+          <Sibling phase={1} />
+          {flow}
+        </>,
+      );
+      expect(slotKeys()).toEqual(['adapty-custom-element:i1:1']);
+      mockHandle.mockClear();
+
+      // One commit: the slot is deleted and the sibling's layout effect runs
+      await render(
+        <>
+          <Sibling phase={2} />
+          {null}
+        </>,
+      );
+      await expect(settled()).resolves.toEqual([false]);
+      expect(mockHandle).not.toHaveBeenCalled();
+    });
+
+    it('accepts only JSON messages', () => {
+      const typeCheck = (send: AdaptyCustomElementProps['sendMessage']) => {
+        // @ts-expect-error functions are not JSON
+        void send({ f: () => 1 });
+        // @ts-expect-error undefined is not JSON: omit the key or use null
+        void send({ d: undefined });
+        void send({ n: null, list: [1, 'a', { b: true }] });
+      };
+      expect(typeCheck).toBeInstanceOf(Function);
     });
   });
 });
