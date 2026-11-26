@@ -388,9 +388,10 @@ type Session = {
 };
 
 /**
- * Installs the custom element subscription (when `subscribe`) and runs the
+ * When `enabled`, installs the custom element subscription and runs the
  * `flow_view_sync` barrier for `viewId`. Returns the element state once a
- * sync of this exact id resolved, `null` before that.
+ * sync of this exact id resolved, `null` before that. When not `enabled`
+ * (an ordinary flow) does nothing and returns `null`.
  *
  * State and readiness belong to `viewId`: a re-run of the effect with the same
  * id (StrictMode, `<Activity>` hidden → visible, Fast Refresh) keeps them and
@@ -409,11 +410,12 @@ type Session = {
  */
 export function useFlowViewSession(
   viewId: string,
-  subscribe: boolean,
+  enabled: boolean,
 ): CustomElementsState | null {
   const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
 
     const update = (
@@ -427,17 +429,15 @@ export function useFlowViewSession(
         return { id: viewId, elements: next };
       });
 
-    const subscription = subscribe
-      ? $bridge.addRawEventListener(
-          CUSTOM_ELEMENT_STATE_EVENT,
-          (raw: unknown) => {
-            if (!active) return;
-            const record = parseRecord(raw);
-            if (!record || record.view_id !== viewId) return;
-            update(state => applyLiveRecord(state, record));
-          },
-        )
-      : null;
+    const subscription = $bridge.addRawEventListener(
+      CUSTOM_ELEMENT_STATE_EVENT,
+      (raw: unknown) => {
+        if (!active) return;
+        const record = parseRecord(raw);
+        if (!record || record.view_id !== viewId) return;
+        update(state => applyLiveRecord(state, record));
+      },
+    );
 
     void flowViewSync(viewId).then(replay => {
       if (active) update(state => applyReplay(state, replay));
@@ -445,11 +445,11 @@ export function useFlowViewSession(
 
     return () => {
       active = false;
-      subscription?.remove();
+      subscription.remove();
     };
-  }, [viewId, subscribe]);
+  }, [viewId, enabled]);
 
-  return session?.id === viewId && session.elements.cursor !== null
+  return enabled && session?.id === viewId && session.elements.cursor !== null
     ? session.elements
     : null;
 }

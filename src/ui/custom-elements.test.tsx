@@ -20,7 +20,9 @@ jest.mock('@/coders/factory', () => ({
     createFlowCoder: () => ({
       encode: (flow: { id: string; version: number }) => ({ ...flow }),
     }),
-    createUiCreateFlowViewParamsCoder: () => ({ encode: () => ({}) }),
+    createUiCreateFlowViewParamsCoder: () => ({
+      encode: (params: Record<string, unknown>) => ({ ...params }),
+    }),
   },
 }));
 
@@ -879,6 +881,7 @@ describe('custom elements of AdaptyFlowView', () => {
     await render(
       <AdaptyFlowView
         flow={flowA()}
+        customElements={CARDS}
         testID="flow"
         style={{ flex: 1 }}
         onLayout={onLayout}
@@ -894,7 +897,7 @@ describe('custom elements of AdaptyFlowView', () => {
 
   it('mounts the host when the native module is missing', async () => {
     getModule.mockImplementation(() => null);
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
     await flush();
     expect(hosts()).toHaveLength(1);
   });
@@ -914,16 +917,31 @@ describe('custom elements of AdaptyFlowView', () => {
     expect(slotKeys()).toEqual([]);
   });
 
-  it('drops old slots and events when the new configuration has no RN elements', async () => {
+  it('empty → non-empty map: new id, placeholder until its sync', async () => {
+    await render(<AdaptyFlowView flow={flowA()} />);
+    const oldId = viewId();
+
+    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    expect(hosts()).toHaveLength(0);
+    expect(syncCalls).toHaveLength(1);
+    expect(syncCalls[0]!.viewId).not.toBe(oldId);
+    expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(1);
+
+    await resolveSync(0);
+    expect(viewId()).toBe(syncCalls[0]!.viewId);
+    expect(hostProps().customElementTypes).toEqual(['card']);
+  });
+
+  it('non-empty → empty map: new id, host at once, old raw listener removed', async () => {
     await mountWithReplay([{ revision: 1 }], 1);
     const oldId = viewId();
     expect(slotKeys()).toHaveLength(1);
+    expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(1);
 
     await render(<AdaptyFlowView flow={flowA()} />);
-    expect(hosts()).toHaveLength(0);
+    expect(hosts()).toHaveLength(1);
     expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
-
-    await resolveSync(1, [], 0);
+    expect(syncCalls).toHaveLength(1);
     expect(viewId()).not.toBe(oldId);
     expect('customElementTypes' in hostProps()).toBe(false);
     expect(slotKeys()).toEqual([]);
@@ -941,18 +959,40 @@ describe('flow event ordering of AdaptyFlowView', () => {
     return cb!;
   };
 
-  it('delivers the first onAppeared with an empty map', async () => {
-    const onAppeared = jest.fn();
-    await render(<AdaptyFlowView flow={flowA()} onAppeared={onAppeared} />);
-    expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
-    expect(mockLog.indexOf('subscribe:flow_view_did_appear')).toBeLessThan(
-      mockLog.indexOf('handle:flow_view_sync'),
-    );
-    expect(hosts()).toHaveLength(0);
+  it.each([
+    ['without a map', undefined],
+    ['with an empty map', {}],
+  ])(
+    'delivers the first onAppeared with an empty map (%s)',
+    async (_name, customElements) => {
+      const onAppeared = jest.fn();
+      await render(
+        <AdaptyFlowView
+          flow={flowA()}
+          customElements={customElements}
+          onAppeared={onAppeared}
+        />,
+      );
+      expect(hosts()).toHaveLength(1);
+      expect(mockLog).not.toContain('handle:flow_view_sync');
+      expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
 
-    await resolveSync(0);
-    await emitAppeared(appearedListener(), viewId());
-    expect(onAppeared).toHaveBeenCalledWith({ id: viewId() });
+      await emitAppeared(appearedListener(), viewId());
+      expect(onAppeared).toHaveBeenCalledWith({ id: viewId() });
+    },
+  );
+
+  it('remounts an empty-map view on a params change without a placeholder', async () => {
+    await render(<AdaptyFlowView flow={flowA()} params={{ locale: 'en' }} />);
+    const oldHost = hosts()[0];
+    const oldId = viewId();
+
+    await render(<AdaptyFlowView flow={flowA()} params={{ locale: 'es' }} />);
+    expect(hosts()).toHaveLength(1);
+    expect(hosts()[0]).not.toBe(oldHost);
+    expect(viewId()).not.toBe(oldId);
+    expect(syncCalls).toHaveLength(0);
+    expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
   });
 
   it('keeps a late onAppeared of the old configuration away from user callbacks', async () => {
@@ -971,7 +1011,6 @@ describe('flow event ordering of AdaptyFlowView', () => {
     );
 
     await render(view(flowA()));
-    await resolveSync(0);
     const oldId = viewId();
     const oldListener = appearedListener();
 
@@ -985,7 +1024,6 @@ describe('flow event ordering of AdaptyFlowView', () => {
     expect(oldSubscribed).toBe(true);
     expect(onAppeared).not.toHaveBeenCalled();
 
-    await resolveSync(1);
     const newId = viewId();
     await emitAppeared(appearedListener(), newId);
     expect(onAppeared).toHaveBeenCalledTimes(1);
@@ -1186,7 +1224,6 @@ describe('custom element slot sizing', () => {
       'passes %s unchanged to a host without custom elements',
       async (_name, userStyle) => {
         await render(<AdaptyFlowView flow={flowA()} style={userStyle} />);
-        await resolveSync(0);
         expect(hostProps().style).toBe(userStyle);
       },
     );
