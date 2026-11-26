@@ -606,23 +606,25 @@ export function useFlowViewSession(
       if (countTombstones(current.elements) <= TOMBSTONE_RESYNC_THRESHOLD) {
         return;
       }
-      // Not queued behind a request in flight: its committed reply re-runs
-      // this effect, which re-checks the pruned count
-      if (syncBusyRef.current?.()) return;
       const last = pruneAtRef.current;
       const wait =
         last?.id === viewId
           ? last.at + TOMBSTONE_RESYNC_MIN_INTERVAL_MS - Date.now()
           : 0;
-      if (wait > 0) {
-        timer = setTimeout(() => {
+      // Not queued behind a request in flight: a covering reply commits and
+      // re-runs this effect, which cancels the re-check below
+      if (wait <= 0 && !syncBusyRef.current?.()) {
+        pruneAtRef.current = { id: viewId, at: Date.now() };
+        requestRef.current?.();
+      }
+      // One re-check while above the threshold: a failed reply commits nothing
+      timer = setTimeout(
+        () => {
           timer = undefined;
           check();
-        }, wait);
-        return;
-      }
-      pruneAtRef.current = { id: viewId, at: Date.now() };
-      requestRef.current?.();
+        },
+        wait > 0 ? wait : TOMBSTONE_RESYNC_MIN_INTERVAL_MS,
+      );
     };
     check();
     return () => {
