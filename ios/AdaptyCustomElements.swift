@@ -15,6 +15,9 @@ private let stateEvent = "flow_view_custom_element_state"
 private let slotPrefix = "adapty-custom-element"
 /// Published revisions whose offers are kept to resolve a slot marker
 private let offerHistoryLimit = 16
+/// Element messages held per instance until the slot bind
+private let pendingSendLimit = 16
+private let pendingSendTimeout: DispatchTimeInterval = .seconds(2)
 
 /// Debug-level telemetry; the message is built only when the level is enabled
 @MainActor
@@ -173,6 +176,21 @@ final class AdaptyCustomElementInstance {
     private var dirty = false
     private var emitScheduled = false
 
+    /// A send issued before the slot bind; removed once, then settled once
+    private struct PendingSend {
+        let id: Int
+        let arguments: [String: any Sendable]
+        let attachSeq: Int
+        let completion: (Bool) -> Void
+        /// Monotonic
+        let deadline: DispatchTime
+    }
+
+    private var pendingSends: [PendingSend] = []
+    private var pendingSendCounter = 0
+    /// Set while held sends are dispatched, so a re-entrant send queues behind them
+    private var draining = false
+
     init(
         host: AdaptyCustomElementHost,
         customId: String,
@@ -216,12 +234,14 @@ final class AdaptyCustomElementInstance {
     func end() {
         detach()
         ended = true
+        failPendingSends()
         context = nil
     }
 
     func hostDidClose() {
         attached = false
         unbindSlot()
+        failPendingSends()
         context = nil
     }
 
@@ -325,6 +345,7 @@ final class AdaptyCustomElementInstance {
     private func attach() {
         guard !ended, !attached, !host.isClosed else { return }
         resetOffer()
+        failPendingSends()
         attached = true
         attachSeq += 1
         host.register(self)
@@ -337,6 +358,7 @@ final class AdaptyCustomElementInstance {
         attached = false
         resetOffer()
         unbindSlot()
+        failPendingSends()
         host.unregister(self)
         emit(.detach)
     }
@@ -345,13 +367,15 @@ final class AdaptyCustomElementInstance {
 
     func bind(slot: UIView, attachSeq: Int) -> Bool {
         guard attached, !host.isClosed, attachSeq == self.attachSeq, let container else { return false }
-        if self.slot === slot { return true }
-        unbindSlot()
-        self.slot = slot
-        bindSeq += 1
-        container.addSubview(slot)
-        container.slot = slot
-        telemetry("bind", traceFields([:]))
+        if self.slot !== slot {
+            unbindSlot()
+            self.slot = slot
+            bindSeq += 1
+            container.addSubview(slot)
+            container.slot = slot
+            telemetry("bind", traceFields([:]))
+        }
+        flushPendingSends()
         return true
     }
 
@@ -421,10 +445,67 @@ final class AdaptyCustomElementInstance {
         if slot.superview === container { slot.removeFromSuperview() }
     }
 
-    func sendMessage(attachSeq: Int, arguments: [String: any Sendable]) -> Bool {
-        guard attached, !host.isClosed, attachSeq == self.attachSeq, slot != nil, let context else { return false }
-        context.sendMessage(arguments)
-        return true
+    // MARK: Messages
+
+    /// Main thread; `completion` runs exactly once. A send before the slot bind waits for it up to the timeout
+    func sendMessage(attachSeq: Int, arguments: [String: any Sendable], completion: @escaping (Bool) -> Void) {
+        guard attached, !host.isClosed, attachSeq == self.attachSeq, let context else {
+            completion(false)
+            return
+        }
+        if slot != nil, pendingSends.isEmpty, !draining {
+            context.sendMessage(arguments)
+            completion(true)
+            return
+        }
+        // Overflow resolves alone and at once, also before the bind
+        guard pendingSends.count < pendingSendLimit else {
+            completion(false)
+            return
+        }
+        pendingSendCounter += 1
+        let id = pendingSendCounter
+        let deadline = DispatchTime.now() + pendingSendTimeout
+        pendingSends.append(
+            PendingSend(id: id, arguments: arguments, attachSeq: attachSeq, completion: completion, deadline: deadline)
+        )
+        // Covers an attached instance whose slot is never bound
+        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+            MainActor.assumeIsolated { self?.expirePendingSend(id) }
+        }
+    }
+
+    /// Timer of one entry; a no-op once the entry was removed
+    private func expirePendingSend(_ id: Int) {
+        guard let index = pendingSends.firstIndex(where: { $0.id == id }) else { return }
+        let entry = pendingSends.remove(at: index)
+        entry.completion(false)
+    }
+
+    /// Dispatches held sends in request order after a bind; each entry is re-checked right before dispatch
+    private func flushPendingSends() {
+        guard !draining, let boundSlot = slot else { return }
+        draining = true
+        while !pendingSends.isEmpty {
+            let entry = pendingSends.removeFirst()
+            // An expired entry is never dispatched, even when its timer has not fired yet
+            if DispatchTime.now() < entry.deadline, attached, !host.isClosed, entry.attachSeq == attachSeq,
+               slot === boundSlot, let context {
+                context.sendMessage(entry.arguments)
+                entry.completion(true)
+            } else {
+                entry.completion(false)
+            }
+        }
+        draining = false
+    }
+
+    /// Detach, a new attach, host close or disposal: every held send resolves false
+    private func failPendingSends() {
+        guard !pendingSends.isEmpty else { return }
+        let entries = pendingSends
+        pendingSends.removeAll()
+        entries.forEach { $0.completion(false) }
     }
 
     // MARK: State
@@ -728,10 +809,14 @@ public final class AdaptyCustomElementSlots: NSObject {
         viewId: String,
         instanceId: String,
         attachSeq: Int,
-        arguments: [String: any Sendable]
-    ) -> Bool {
-        guard let instance = hosts[viewId]?.attachedInstance(instanceId) else { return false }
-        return instance.sendMessage(attachSeq: attachSeq, arguments: arguments)
+        arguments: [String: any Sendable],
+        completion: @escaping (Bool) -> Void
+    ) {
+        guard let instance = hosts[viewId]?.attachedInstance(instanceId) else {
+            completion(false)
+            return
+        }
+        instance.sendMessage(attachSeq: attachSeq, arguments: arguments, completion: completion)
     }
 }
 

@@ -1,6 +1,9 @@
 package com.adapty.react
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
 import android.view.View
@@ -40,6 +43,11 @@ internal const val CUSTOM_ELEMENT_STATE_EVENT = "flow_view_custom_element_state"
 private const val SLOT_PREFIX = "adapty-custom-element:"
 /** Published revisions whose offers are kept to resolve a slot marker */
 private const val OFFER_HISTORY_LIMIT = 16
+/** Element messages held per instance until the slot bind */
+private const val pendingSendLimit = 16
+/** ms */
+private const val pendingSendTimeout = 2_000L
+private val mainHandler = Handler(Looper.getMainLooper())
 private const val TELEMETRY_TAG = "AdaptyCustomElements"
 
 /** Debug-level telemetry: debug builds, or `adb shell setprop log.tag.AdaptyCustomElements DEBUG` */
@@ -199,6 +207,24 @@ internal class CustomElementInstance(
     private var dirty = false
     private var emitScheduled = false
 
+    /** A send issued before the slot bind; removed once, then settled once. Runs as its own timeout */
+    private inner class PendingSend(
+        val message: Map<String, Any?>,
+        val attachSeq: Int,
+        val completion: (Boolean) -> Unit,
+        /** Monotonic, `SystemClock.uptimeMillis()` */
+        val deadline: Long,
+    ) : Runnable {
+        /** A no-op once the entry was removed */
+        override fun run() {
+            if (pendingSends.remove(this)) completion(false)
+        }
+    }
+
+    private val pendingSends = ArrayDeque<PendingSend>()
+    /** Set while held sends are dispatched, so a re-entrant send queues behind them */
+    private var draining = false
+
     private val density get() = container.resources.displayMetrics.density
 
     fun setContext(context: AdaptyCustomElementContext) {
@@ -308,6 +334,7 @@ internal class CustomElementInstance(
     fun attach() {
         if (attached || host.isClosed) return
         resetOffer()
+        failPendingSends()
         attached = true
         attachSeq += 1
         host.register(this)
@@ -322,6 +349,7 @@ internal class CustomElementInstance(
         attached = false
         container.slot = null
         resetOffer()
+        failPendingSends()
         host.unregister(this)
         emit(Publication.DETACH)
     }
@@ -329,6 +357,7 @@ internal class CustomElementInstance(
     fun hostDidClose() {
         attached = false
         container.slot = null
+        failPendingSends()
         context = null
     }
 
@@ -339,6 +368,7 @@ internal class CustomElementInstance(
     fun bind(slot: View, attachSeq: Int): Boolean {
         if (!attached || host.isClosed || attachSeq != this.attachSeq) return false
         container.slot = slot
+        flushPendingSends()
         return true
     }
 
@@ -358,14 +388,64 @@ internal class CustomElementInstance(
     /** A marker outside the window or absent is unconfirmed: geometry only */
     fun isConfirmed(marker: Long?): Boolean = marker != null && offerHistory.any { it.revision == marker }
 
-    fun sendMessage(attachSeq: Int, message: Map<String, Any?>): Boolean {
+    // endregion
+
+    // region Messages
+
+    /** Main thread; [completion] runs exactly once. A send before the slot bind waits for it up to the timeout */
+    fun sendMessage(attachSeq: Int, message: Map<String, Any?>, completion: (Boolean) -> Unit) {
         val context = context
-        if (!attached || host.isClosed || attachSeq != this.attachSeq || container.slot == null || context == null) {
-            return false
+        if (!attached || host.isClosed || attachSeq != this.attachSeq || context == null) {
+            completion(false)
+            return
         }
-        context.send(message)
-        return true
+        if (container.slot != null && pendingSends.isEmpty() && !draining) {
+            completion(dispatch(context, message))
+            return
+        }
+        // Overflow resolves alone and at once, also before the bind
+        if (pendingSends.size >= pendingSendLimit) {
+            completion(false)
+            return
+        }
+        val entry = PendingSend(message, attachSeq, completion, SystemClock.uptimeMillis() + pendingSendTimeout)
+        pendingSends.addLast(entry)
+        // Covers an attached instance whose slot is never bound
+        mainHandler.postDelayed(entry, pendingSendTimeout)
     }
+
+    /** Dispatches held sends in request order after a bind; each entry is re-checked right before dispatch */
+    private fun flushPendingSends() {
+        val boundSlot = container.slot
+        if (draining || boundSlot == null) return
+        draining = true
+        while (pendingSends.isNotEmpty()) {
+            val entry = pendingSends.removeFirst()
+            mainHandler.removeCallbacks(entry)
+            val context = context
+            // An expired entry is never dispatched, even when its timer has not fired yet
+            val sent = if (SystemClock.uptimeMillis() < entry.deadline && attached && !host.isClosed &&
+                entry.attachSeq == attachSeq && container.slot === boundSlot && context != null
+            ) dispatch(context, entry.message) else false
+            entry.completion(sent)
+        }
+        draining = false
+    }
+
+    /** Detach, a new attach or host close: every held send resolves false */
+    private fun failPendingSends() {
+        if (pendingSends.isEmpty()) return
+        val entries = pendingSends.toList()
+        pendingSends.clear()
+        entries.forEach {
+            mainHandler.removeCallbacks(it)
+            it.completion(false)
+        }
+    }
+
+    /** False when the SDK context throws */
+    private fun dispatch(context: AdaptyCustomElementContext, message: Map<String, Any?>): Boolean =
+        runCatching { context.send(message) }.isSuccess
 
     // endregion
 
@@ -754,8 +834,17 @@ internal object AdaptyCustomElementSlots {
     /** Unknown or closed view ids give an empty replay at the current cursor */
     fun sync(viewId: String): String = hosts[viewId]?.syncPayload() ?: emptySync()
 
-    fun sendMessage(viewId: String, instanceId: String, attachSeq: Int, message: Map<String, Any?>): Boolean =
-        hosts[viewId]?.attachedInstance(instanceId)?.sendMessage(attachSeq, message) ?: false
+    /** Main thread; [completion] runs exactly once */
+    fun sendMessage(
+        viewId: String,
+        instanceId: String,
+        attachSeq: Int,
+        message: Map<String, Any?>,
+        completion: (Boolean) -> Unit,
+    ) {
+        val instance = hosts[viewId]?.attachedInstance(instanceId) ?: return completion(false)
+        instance.sendMessage(attachSeq, message, completion)
+    }
 
     fun jsonToMap(json: JSONObject): Map<String, Any?> =
         json.keys().asSequence().associateWith { key -> jsonValue(json.opt(key)) }

@@ -91,3 +91,35 @@ describe('Swift wrapper views ObjC contract', () => {
     for (const s of selectors) expect(swift).toContain(`@objc(${s})`);
   });
 });
+
+describe('Custom element sendMessage waits for the slot bind', () => {
+  // Pins the completion-based entry points and the pending-send queue on both platforms
+  const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', '..', ...parts), 'utf8');
+  const QUEUE = ['pendingSends', 'draining', 'flushPendingSends()', 'failPendingSends()'];
+
+  it('iOS settles each send through a completion', () => {
+    const swift = read('ios', 'AdaptyCustomElements.swift');
+    expect(swift).toMatch(
+      /static func sendMessage\(\s*viewId: String,\s*instanceId: String,\s*attachSeq: Int,\s*arguments: \[String: any Sendable\],\s*completion: @escaping \(Bool\) -> Void\s*\)/,
+    );
+    expect(swift).toContain('private let pendingSendLimit = 16');
+    expect(swift).toContain('private let pendingSendTimeout: DispatchTimeInterval = .seconds(2)');
+    expect(swift).toContain('DispatchTime.now() + pendingSendTimeout');
+    for (const name of QUEUE) expect(swift).toContain(name);
+    const impl = read('ios', 'RNAdaptyImpl.swift');
+    expect(impl).toMatch(/AdaptyCustomElementSlots\.sendMessage\([\s\S]*?arguments: arguments\s*\)\s*\{\s*sent in/);
+  });
+
+  it('Android settles each send through a completion', () => {
+    const kotlin = read('android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyCustomElements.kt');
+    expect(kotlin).toMatch(
+      /fun sendMessage\(\s*viewId: String,\s*instanceId: String,\s*attachSeq: Int,\s*message: Map<String, Any\?>,\s*completion: \(Boolean\) -> Unit,?\s*\)/,
+    );
+    expect(kotlin).toContain('private const val pendingSendLimit = 16');
+    expect(kotlin).toContain('private const val pendingSendTimeout = 2_000L');
+    expect(kotlin).toContain('SystemClock.uptimeMillis() + pendingSendTimeout');
+    for (const name of QUEUE) expect(kotlin).toContain(name);
+    const module = read('android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyReactModule.kt');
+    expect(module).toMatch(/AdaptyCustomElementSlots\.sendMessage\([\s\S]*?\)\s*\{\s*sent ->/);
+  });
+});

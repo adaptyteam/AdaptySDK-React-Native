@@ -72,6 +72,10 @@ export interface AdaptyCustomElementProps {
    * the SDK may still drop it. Resolves `false` after the slot mount ended or
    * on any failure.
    *
+   * A send issued before the native slot bind waits for it, up to 2 s, and
+   * keeps the request order. It resolves `false` if the slot detaches or is
+   * not bound in time.
+   *
    * The callback belongs to the slot mount: it survives a same-key component
    * swap. Mount effects may send, also after `<Activity>` show and in both
    * StrictMode runs; a send from a child layout effect after `<Activity>`

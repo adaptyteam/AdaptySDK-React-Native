@@ -92,23 +92,24 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}}
+    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}};
+    // a send before the slot bind answers once the bind or its timeout settles it
     private fun customElementSendMessage(args: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
-            val sent = runCatching {
-                val json = org.json.JSONObject(args)
-                val viewId = json.get("view_id") as? String ?: return@runCatching false
-                val instanceId = json.get("instance_id") as? String ?: return@runCatching false
-                val attachSeq = (json.get("attach_seq") as? Number)?.toInt() ?: return@runCatching false
-                val message = json.get("message") as? org.json.JSONObject ?: return@runCatching false
-                AdaptyCustomElementSlots.sendMessage(
-                    viewId,
-                    instanceId,
-                    attachSeq,
-                    AdaptyCustomElementSlots.jsonToMap(message),
-                )
-            }.getOrDefault(false)
-            promise.resolve(if (sent) "{\"success\":true}" else "{\"success\":false}")
+            val json = runCatching { org.json.JSONObject(args) }.getOrNull()
+            val viewId = json?.opt("view_id") as? String
+            val instanceId = json?.opt("instance_id") as? String
+            val attachSeq = (json?.opt("attach_seq") as? Number)?.toInt()
+            val message = runCatching {
+                (json?.opt("message") as? org.json.JSONObject)?.let(AdaptyCustomElementSlots::jsonToMap)
+            }.getOrNull()
+            if (viewId == null || instanceId == null || attachSeq == null || message == null) {
+                promise.resolve("{\"success\":false}")
+            } else {
+                AdaptyCustomElementSlots.sendMessage(viewId, instanceId, attachSeq, message) { sent ->
+                    promise.resolve(if (sent) "{\"success\":true}" else "{\"success\":false}")
+                }
+            }
         }
     }
 
