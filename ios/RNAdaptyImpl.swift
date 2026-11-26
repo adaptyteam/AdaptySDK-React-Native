@@ -122,12 +122,10 @@ public final class RNAdaptyImpl: NSObject {
 
     private enum PendingEvent {
         case plugin(AdaptyPluginEvent)
-        case raw(name: String, body: String)
 
         var id: String {
             switch self {
             case let .plugin(event): event.id
-            case let .raw(name, _): name
             }
         }
     }
@@ -159,10 +157,17 @@ public final class RNAdaptyImpl: NSObject {
         Log.wrapper.verbose("[RNAdapty] Queueing event (\(reason)): \(event.id)")
     }
 
-    // POC: events that do not go through AdaptyPlugin (custom elements); same
-    // lock and queue as plugin events, so their relative order is kept
+    // POC: custom element records bypass AdaptyPlugin and the pending queue;
+    // JS recovers them through flow_view_sync after it subscribes
     static func emitRawEvent(_ name: String, _ body: String) {
-        emit(.raw(name: name, body: body))
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+
+        if let impl = shared, impl.listening {
+            impl.sendEvent(name, body)
+        } else {
+            Log.customElements.verbose("[RNAdapty] Dropping custom element record (no JS listeners)")
+        }
     }
 
     // Public AdaptyPlugin handler path; drops events while nobody listens
@@ -182,8 +187,6 @@ public final class RNAdaptyImpl: NSObject {
             } catch {
                 Log.wrapper.error("[RNAdapty] Serialize error \(event.id): \(error)")
             }
-        case let .raw(name, body):
-            self.sendEvent(name, body)
         }
     }
 

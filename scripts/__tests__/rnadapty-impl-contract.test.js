@@ -152,3 +152,31 @@ describe('Custom element sendMessage waits for the slot bind', () => {
     expect(attach.trimEnd().endsWith(settle)).toBe(true);
   });
 });
+
+describe('iOS custom element records stay out of the pending event queue', () => {
+  // JS recovers raw records through flow_view_sync after every subscription, so they are never queued
+  const swift = fs.readFileSync(path.join(IOS, 'RNAdaptyImpl.swift'), 'utf8');
+
+  it('queues plugin events only', () => {
+    const match = swift.match(/private enum PendingEvent \{([\s\S]*?)\n {4}\}/);
+    expect(match).not.toBeNull();
+    const cases = [...match[1].matchAll(/^ {8}case (\w+)/gm)].map((m) => m[1]);
+    expect(cases).toEqual(['plugin']);
+  });
+
+  it('sends or drops raw records under pendingLock without the queue', () => {
+    const match = swift.match(/\n {4}static func emitRawEvent\(_ name: String, _ body: String\) \{([\s\S]*?)\n {4}\}/);
+    expect(match).not.toBeNull();
+    const fn = match[1];
+    expect(fn).not.toContain('emit(');
+    expect(fn).not.toContain('pendingEvents');
+    expect(fn).not.toContain('hasListeners');
+    expect(fn).not.toMatch(/\bsend\(/);
+    expect(fn).toContain('pendingLock.lock()');
+    expect(fn).toContain('defer { pendingLock.unlock() }');
+    expect(fn).toMatch(/if let impl = shared, impl\.listening \{/);
+    expect(fn).toContain('impl.sendEvent(name, body)');
+    expect(fn).toContain('Log.customElements.verbose("[RNAdapty] Dropping custom element record (no JS listeners)")');
+    expect(fn.indexOf('pendingLock.lock()')).toBeLessThan(fn.indexOf('listening'));
+  });
+});
