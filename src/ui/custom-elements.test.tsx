@@ -1982,6 +1982,22 @@ describe('flow_view_sync resync', () => {
       expect(syncCalls).toHaveLength(2);
     });
 
+    it('detaches while the threshold sync is pending beyond the interval add no sync', async () => {
+      await mountHarness();
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(2);
+      await emit(...detach(67, 1));
+      await advance(TOMBSTONE_RESYNC_MIN_INTERVAL_MS * 3);
+      await emit(...detach(68, 1));
+      await advance(TOMBSTONE_RESYNC_MIN_INTERVAL_MS * 3);
+      expect(syncCalls).toHaveLength(2);
+
+      await resolveSync(1, [], 68);
+      expect(harnessState?.revisions).toEqual({});
+      await advance(60000);
+      expect(syncCalls).toHaveLength(2);
+    });
+
     it('StrictMode does not double the threshold sync', async () => {
       await mountHarness(<React.StrictMode>{harness()}</React.StrictMode>);
       const base = syncCalls.length;
@@ -2088,7 +2104,6 @@ describe('flow_view_sync resync', () => {
         await resolveSync(0, [{ revision: 1 }], 1);
         await emit(...detach(2, 65));
         expect(syncCalls).toHaveLength(2);
-        // Arms the trailing timer
         await emit(...detach(67, 1));
       };
 
@@ -2114,6 +2129,37 @@ describe('flow_view_sync resync', () => {
         await resolveSync(1, [], 100);
         await advance(60000);
         expect(syncCalls).toHaveLength(2);
+      });
+    });
+
+    describe('a view id change, unmount or <Activity> hide cancels the trailing check', () => {
+      const IdHarness: React.FC<{ id: string }> = ({ id }) => {
+        useFlowViewSession(id, true);
+        return null;
+      };
+      const view = (id: string, mode: 'visible' | 'hidden' = 'visible') => (
+        <React.Activity mode={mode}>
+          <IdHarness id={id} />
+        </React.Activity>
+      );
+
+      it.each<[string, () => Promise<void>]>([
+        ['view id change', () => render(view('v2'))],
+        ['unmount', () => act(async () => tree!.unmount())],
+        ['<Activity> hide', () => render(view('v1', 'hidden'))],
+      ])('%s', async (_name, action) => {
+        await render(view('v1'));
+        currentViewId = 'v1';
+        await resolveSync(0, [{ revision: 1 }], 1);
+        await emit(...detach(2, 65));
+        await emit(...detach(67, 65));
+        await resolveSync(1, [], 66); // 65 tombstones left within the interval
+        expect(jest.getTimerCount()).toBe(1);
+
+        await action();
+        expect(jest.getTimerCount()).toBe(0);
+        await advance(60000);
+        expect(syncCalls.filter(c => c.viewId === 'v1')).toHaveLength(2);
       });
     });
   });

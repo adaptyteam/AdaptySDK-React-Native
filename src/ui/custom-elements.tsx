@@ -468,6 +468,8 @@ export function useFlowViewSession(
   const [session, setSession] = useState<Session | null>(null);
   const ownSyncRef = useRef<(() => void) | null>(null);
   const requestRef = syncRef ?? ownSyncRef;
+  // Whether the active coordinator has a request in flight
+  const syncBusyRef = useRef<(() => boolean) | null>(null);
   // Latest committed session: seeds the watermark of a same-id re-run
   const sessionRef = useRef<Session | null>(null);
   useEffect(() => {
@@ -576,13 +578,16 @@ export function useFlowViewSession(
       // backoff: the armed retry consumes the call
     };
 
+    const busy = () => phase === 'inFlight';
     requestRef.current = requestSync;
+    syncBusyRef.current = busy;
     requestSync();
 
     return () => {
       active = false;
       if (timer !== undefined) clearTimeout(timer);
       if (requestRef.current === requestSync) requestRef.current = null;
+      if (syncBusyRef.current === busy) syncBusyRef.current = null;
       subscription.remove();
     };
   }, [viewId, enabled, requestRef]);
@@ -601,6 +606,9 @@ export function useFlowViewSession(
       if (countTombstones(current.elements) <= TOMBSTONE_RESYNC_THRESHOLD) {
         return;
       }
+      // Not queued behind a request in flight: its committed reply re-runs
+      // this effect, which re-checks the pruned count
+      if (syncBusyRef.current?.()) return;
       const last = pruneAtRef.current;
       const wait =
         last?.id === viewId
