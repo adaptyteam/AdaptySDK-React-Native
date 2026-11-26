@@ -50,6 +50,8 @@ const flowA = (): AdaptyFlow =>
 const flowB = (): AdaptyFlow =>
   ({ id: 'b', version: 1 }) as unknown as AdaptyFlow;
 
+const Noop = () => null;
+
 let tree: ReactTestRenderer | undefined;
 
 const render = async (element: React.ReactElement) => {
@@ -133,7 +135,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     expect(sentBody(0)['id']).toBe(hostViewId());
   });
 
-  it('lets the native error propagate before the view registered', async () => {
+  it('mounts an ordinary flow at once without flow_view_sync', async () => {
+    await render(<AdaptyFlowView flow={flowA()} customElements={{}} />);
+    expect(hostViewId()).toMatch(/^a_.+:0$/);
+    expect(mockSyncHandle).not.toHaveBeenCalled();
+  });
+
+  it('native error while the barrier is pending', async () => {
     let resolveSync!: () => void;
     mockSyncHandle.mockImplementationOnce(
       () =>
@@ -143,7 +151,9 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
         }),
     );
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView ref={ref} flow={flowA()} customElements={{ a: Noop }} />,
+    );
     // Barrier pending: only the placeholder is mounted
     expect(tree!.root.findAllByType('AdaptyFlowView' as never)).toHaveLength(0);
 

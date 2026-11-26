@@ -1,6 +1,5 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { TurboModuleRegistry } from 'react-native';
 
 // Capture the params handed to the create-flow-view coder. `mock`-prefixed so
 // the jest.mock factory below may reference it before initialization.
@@ -14,31 +13,20 @@ jest.mock('@/coders/factory', () => ({
 }));
 
 jest.mock('./use-flow-event-subscription', () => ({
-  useFlowEventSubscription: jest.fn(() => ({ current: null })),
+  useFlowEventSubscription: jest.fn(),
 }));
 
 import { AdaptyFlowView } from './AdaptyFlowView';
-
-// Explicit flow_view_sync response; the fallback path is covered in
-// custom-elements.test.tsx
-const mockSyncHandle = jest.fn(async (method: string) =>
-  method === 'flow_view_sync'
-    ? JSON.stringify({ records: [], cursor: 0 })
-    : '{}',
-);
 
 describe('AdaptyFlowView safe-area paddings', () => {
   const flow = { id: 'flow-1' } as any;
 
   beforeEach(() => {
     mockEncodeParams.mockClear();
-    (TurboModuleRegistry.get as jest.Mock).mockImplementation(() => ({
-      handle: mockSyncHandle,
-    }));
   });
 
-  it('defaults android.enableSafeArea to false when the prop is unset', async () => {
-    await act(async () => {
+  it('defaults android.enableSafeArea to false when the prop is unset', () => {
+    act(() => {
       renderer.create(
         <AdaptyFlowView
           flow={flow}
@@ -53,8 +41,8 @@ describe('AdaptyFlowView safe-area paddings', () => {
     );
   });
 
-  it('respects a caller-supplied android.enableSafeArea override', async () => {
-    await act(async () => {
+  it('respects a caller-supplied android.enableSafeArea override', () => {
+    act(() => {
       renderer.create(
         <AdaptyFlowView
           flow={flow}

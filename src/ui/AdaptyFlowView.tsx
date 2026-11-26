@@ -263,11 +263,11 @@ const AdaptyFlowViewComponent = (
     [],
   );
 
-  // Event barrier: a passive effect, so it follows the layout-phase
-  // subscription of useFlowEventSubscription
+  // Event barrier for RN custom elements only: a passive effect, so it
+  // follows the layout-phase subscription of useFlowEventSubscription
   const elements = useFlowViewSession(viewId, customElementTypes !== undefined);
 
-  if (!elements) {
+  if (customElementTypes !== undefined && elements === null) {
     // Keeps the layout until the host of this configuration may mount
     return <View {...rest} />;
   }
@@ -283,7 +283,7 @@ const AdaptyFlowViewComponent = (
         style: [rest.style, ORIGIN_BOUNDARY],
       })}
     >
-      {customElements && customElementTypes ? (
+      {customElements && elements ? (
         <CustomElementSlots
           viewId={viewId}
           elements={elements}

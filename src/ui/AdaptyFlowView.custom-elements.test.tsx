@@ -50,7 +50,7 @@ const Element = () => <View />;
 
 let tree: ReactTestRenderer;
 
-// The host mounts after the flow_view_sync barrier resolves
+// A host with RN custom elements mounts after the flow_view_sync barrier
 const render = async (element: React.ReactElement) => {
   await act(async () => {
     if (tree) tree.update(element);
@@ -108,6 +108,7 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
       />,
     );
     expect('customElementTypes' in host().props).toBe(false);
+    expect(mockSyncHandle).not.toHaveBeenCalled();
   });
 
   it('keeps the types out of flowJson', async () => {
