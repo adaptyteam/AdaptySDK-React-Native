@@ -180,3 +180,29 @@ describe('iOS custom element records stay out of the pending event queue', () =>
     expect(fn.indexOf('pendingLock.lock()')).toBeLessThan(fn.indexOf('listening'));
   });
 });
+
+describe('Android flow view owner matches dev', () => {
+  // The SDK pins the inner view's lifecycle and saved state to this owner; a non-Activity owner breaks did-appear after a pop
+  const kotlin = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyFlowViewManager.kt'),
+    'utf8',
+  );
+
+  it('passes the Activity to setupFlowView', () => {
+    const setup = kotlin.match(/\n {4}private fun setupView\(([\s\S]*?)\n {4}\}/);
+    expect(setup).not.toBeNull();
+    const fn = setup[1];
+    const lookup = 'val activityOwner = reactContext.currentActivity as? ViewModelStoreOwner ?: return';
+    expect(fn).toContain(lookup);
+    // resolved before the previous setup is closed or the new one applied
+    expect(fn.indexOf(lookup)).toBeLessThan(fn.indexOf('state.token?.close()'));
+    expect(fn.indexOf(lookup)).toBeLessThan(fn.indexOf('state.applied = setup'));
+    expect(fn).toMatch(/flowUiManager\.setupFlowView\(\s*view,\s*activityOwner,/);
+  });
+
+  it('installs no view model store owner of its own', () => {
+    expect(kotlin).not.toContain('HostViewModelStoreOwner');
+    expect(kotlin).not.toContain('setViewTreeViewModelStoreOwner');
+    expect(kotlin).not.toContain('ViewModelStore()');
+  });
+});

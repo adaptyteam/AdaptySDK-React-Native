@@ -4,9 +4,7 @@ package com.adapty.react
 
 import android.view.View
 import java.util.WeakHashMap
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import com.adapty.internal.crossplatform.ui.Dependencies.safeInject
 import com.adapty.internal.crossplatform.ui.FlowUiManager
 import com.adapty.internal.crossplatform.ui.FlowView
@@ -27,14 +25,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
 
     /** Props that make up one native setup; applied together after a props transaction */
     private data class Setup(val viewId: String, val flowJson: String, val types: Set<String>)
-
-    /**
-     * Per-host view model store: the flow view model lives exactly as long as this host and is cleared on drop.
-     * Lifecycle and saved state still come from the Activity through the view tree
-     */
-    private class HostViewModelStoreOwner : ViewModelStoreOwner {
-        override val viewModelStore = ViewModelStore()
-    }
 
     /** Closed on drop or re-setup; late SDK callbacks of that setup then skip registration and show */
     private class SetupToken {
@@ -57,7 +47,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         var token: SetupToken? = null
         /** Removes the host width and mount listeners of the applied setup */
         var stopObserving: (() -> Unit)? = null
-        var vmOwner: HostViewModelStoreOwner? = null
         // POC: RN children are custom element slots; they live inside the flow, not in FlowView.
         // Fabric sees this logical list until removeViewAt
         val children = mutableListOf<View>()
@@ -85,8 +74,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state?.host?.let(AdaptyCustomElementSlots::close)
         // Clears view model data and the platform view entry this view registered
         flowUiManager?.clearFlowView(view)
-        view.setViewTreeViewModelStoreOwner(null)
-        state?.vmOwner?.viewModelStore?.clear()
         super.onDropViewInstance(view)
     }
 
@@ -186,6 +173,9 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
 
     private fun setupView(view: FlowView, state: ViewState, setup: Setup) {
         val reactContext = view.context as? ThemedReactContext ?: return
+        // As in dev: the SDK pins lifecycle and saved state to this owner and keeps its own view model store.
+        // Resolved before the previous setup is closed; without an Activity the next transaction retries
+        val activityOwner = reactContext.currentActivity as? ViewModelStoreOwner ?: return
         val flowUiManager = flowUiManager ?: return
 
         state.token?.close()
@@ -195,11 +185,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state.host = null
         state.applied = setup
         val token = SetupToken().also { state.token = it }
-
-        // Kept across re-setups: AdaptyFlowView caches its view model, so clearing here would cancel a live one
-        val vmOwner = state.vmOwner ?: HostViewModelStoreOwner().also { state.vmOwner = it }
-        // Set before setup so the SDK finds this owner instead of the Activity's
-        view.setViewTreeViewModelStoreOwner(vmOwner)
 
         // Detach events can fire from onDetachedFromWindow while the React instance is going away
         val emit: RawEventEmitter = emit@{ eventId, eventData ->
@@ -220,7 +205,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
 
         flowUiManager.setupFlowView(
             view,
-            vmOwner,
+            activityOwner,
             setup.flowJson,
             viewId,
             { eventViewId, eventId, eventData ->
