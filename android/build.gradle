@@ -10,6 +10,8 @@ if (project.extensions.findByName('kotlin') == null) {
 }
 
 apply plugin: 'maven-publish'
+// POC: Compose compiler for the custom element sizing adapter
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 // Expose package.json version to gradle
 apply from: 'version.gradle'
@@ -25,6 +27,10 @@ if (isNewArchitectureEnabled()) {
 
 buildscript {
     def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['adapty_kotlinVersion']
+    // POC (L5): the Compose compiler plugin exists from Kotlin 2.0 and must match the Kotlin plugin version
+    if (!(kotlin_version.toString() ==~ /^[2-9]\..*/)) {
+        throw new GradleException("react-native-adapty custom elements POC requires Kotlin 2.x (rootProject.ext.kotlinVersion), got $kotlin_version")
+    }
 
     repositories {
         google()
@@ -36,6 +42,8 @@ buildscript {
 
         // noinspection DifferentKotlinGradleVersion
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+        // POC: consumers need not supply the Compose compiler plugin on their root classpath
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
     }
 }
 
@@ -103,10 +111,12 @@ android {
     }
     buildFeatures {
         buildConfig true
+        compose true
     }
 }
 
 repositories {
+    mavenLocal() // POC
     mavenCentral()
     google()
     maven { url "$rootDir/../node_modules/react-native/android" }
@@ -121,8 +131,9 @@ def kotlin_version = getExtOrDefault('kotlinVersion')
 dependencies {
     api platform('io.adapty:adapty-bom:4.6.0')
     implementation 'io.adapty:android-sdk'
-    implementation 'io.adapty:android-ui'
-    implementation 'io.adapty.internal:crossplatform:4.6.0'
+    // POC: local custom elements build (AdaptySDK-Android feat/custom-elements-poc) from mavenLocal
+    implementation('io.adapty:android-ui') { version { strictly '4.4.1-ce.3' } }
+    implementation('io.adapty.internal:crossplatform') { version { strictly '4.4.1-ce.3' } }
 
     // Compatible with older and newer RN
     //noinspection GradleDynamicVersion

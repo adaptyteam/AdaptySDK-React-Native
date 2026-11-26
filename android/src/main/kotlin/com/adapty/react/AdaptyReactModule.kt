@@ -61,8 +61,50 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     override fun handle(method: String, args: ReadableMap, promise: Promise) {
+        // POC: custom element methods answer with raw JSON, not a crossplatform response
+        when (method) {
+            "flow_view_sync" -> {
+                flowViewSync(args.getString("args").orEmpty(), promise)
+                return
+            }
+            "custom_element_send_message" -> {
+                customElementSendMessage(args.getString("args").orEmpty(), promise)
+                return
+            }
+        }
         crossplatformHelper.onMethodCall(args.getString("args").orEmpty(), method) { data ->
             promise.resolve(data)
+        }
+    }
+
+    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n} taken together on the UI thread
+    private fun flowViewSync(args: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val payload = runCatching {
+                val viewId = org.json.JSONObject(args).get("view_id") as? String
+                viewId?.let(AdaptyCustomElementSlots::sync)
+            }.getOrNull()
+            promise.resolve(payload ?: emptySync())
+        }
+    }
+
+    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}}
+    private fun customElementSendMessage(args: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val sent = runCatching {
+                val json = org.json.JSONObject(args)
+                val viewId = json.get("view_id") as? String ?: return@runCatching false
+                val instanceId = json.get("instance_id") as? String ?: return@runCatching false
+                val attachSeq = (json.get("attach_seq") as? Number)?.toInt() ?: return@runCatching false
+                val message = json.get("message") as? org.json.JSONObject ?: return@runCatching false
+                AdaptyCustomElementSlots.sendMessage(
+                    viewId,
+                    instanceId,
+                    attachSeq,
+                    AdaptyCustomElementSlots.jsonToMap(message),
+                )
+            }.getOrDefault(false)
+            promise.resolve(if (sent) "{\"success\":true}" else "{\"success\":false}")
         }
     }
 
