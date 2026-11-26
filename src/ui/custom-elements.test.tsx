@@ -67,6 +67,8 @@ import {
   parseRecord,
   SYNC_COOLDOWN_MS,
   SYNC_RETRY_DELAYS_MS,
+  TOMBSTONE_RESYNC_MIN_INTERVAL_MS,
+  TOMBSTONE_RESYNC_THRESHOLD,
   useFlowViewSession,
 } from './custom-elements';
 
@@ -1927,5 +1929,192 @@ describe('flow_view_sync resync', () => {
     await advance(60000);
     expect(syncCalls).toHaveLength(2);
     expect(harnessState?.cursor).toBe(2);
+  });
+
+  describe('tombstone pruning', () => {
+    // Detached instances with revisions from..from+count-1
+    const detach = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        instance_id: `d${from + i}`,
+        revision: from + i,
+        attached: false,
+      }));
+    const mountHarness = async (element = harness()) => {
+      await render(element);
+      currentViewId = HARNESS_ID;
+      await resolveSync(syncCalls.length - 1, [{ revision: 1 }], 1);
+    };
+    const tombstoneIds = () =>
+      Object.keys(harnessState!.revisions).filter(
+        id => !(id in harnessState!.records),
+      );
+
+    it('exports the threshold and the min interval', () => {
+      expect(TOMBSTONE_RESYNC_THRESHOLD).toBe(64);
+      expect(TOMBSTONE_RESYNC_MIN_INTERVAL_MS).toBe(1000);
+    });
+
+    it('64 tombstones do not trigger a sync', async () => {
+      await mountHarness();
+      await emit(...detach(2, 64));
+      await advance(60000);
+      expect(syncCalls).toHaveLength(1);
+    });
+
+    it('65 detached instances trigger one sync', async () => {
+      await mountHarness();
+      await emit({ instance_id: 'a1', revision: 2 });
+      await emit(...detach(3, 65));
+      expect(syncCalls).toHaveLength(2);
+
+      await emit(...detach(68, 1));
+      await emit(...detach(69, 2));
+      expect(syncCalls).toHaveLength(2);
+
+      await resolveSync(
+        1,
+        [{ revision: 1 }, { instance_id: 'a1', revision: 2 }],
+        70,
+      );
+      expect(harnessState?.revisions).toEqual({});
+      expect(Object.keys(harnessState!.records).sort()).toEqual(['a1', 'i1']);
+      await advance(60000);
+      expect(syncCalls).toHaveLength(2);
+    });
+
+    it('StrictMode does not double the threshold sync', async () => {
+      await mountHarness(<React.StrictMode>{harness()}</React.StrictMode>);
+      const base = syncCalls.length;
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(base + 1);
+      await advance(60000);
+      expect(syncCalls).toHaveLength(base + 1);
+    });
+
+    it('records during the initial sync do not start a second request', async () => {
+      await render(harness());
+      currentViewId = HARNESS_ID;
+      await emit(...detach(1, 70));
+      await advance(5000);
+      expect(syncCalls).toHaveLength(1);
+
+      await resolveSync(0, [], 70);
+      expect(harnessState?.revisions).toEqual({});
+      await advance(60000);
+      expect(syncCalls).toHaveLength(1);
+    });
+
+    it('an older cursor prunes only covered tombstones, and the next trigger waits for the min interval', async () => {
+      await mountHarness();
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(2);
+      await emit(...detach(67, 10));
+
+      await resolveSync(1, [], 66);
+      expect(tombstoneIds().sort()).toEqual(
+        detach(67, 10)
+          .map(d => d.instance_id)
+          .sort(),
+      );
+      expect(syncCalls).toHaveLength(2);
+
+      // Above the threshold again within the interval of the last trigger
+      await advance(500);
+      await emit(...detach(77, 60));
+      expect(syncCalls).toHaveLength(2);
+      await advance(499);
+      expect(syncCalls).toHaveLength(2);
+      await advance(1);
+      expect(syncCalls).toHaveLength(3);
+    });
+
+    it('a partial replay leaving more than 64 newer tombstones is re-synced by the trailing check with no further live event', async () => {
+      await mountHarness();
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(2);
+      await emit(...detach(67, 65));
+
+      await resolveSync(1, [], 66);
+      expect(tombstoneIds()).toHaveLength(65);
+      expect(syncCalls).toHaveLength(2);
+
+      await advance(TOMBSTONE_RESYNC_MIN_INTERVAL_MS - 1);
+      expect(syncCalls).toHaveLength(2);
+      await advance(1);
+      expect(syncCalls).toHaveLength(3);
+      await advance(60000);
+      expect(syncCalls).toHaveLength(3);
+
+      await resolveSync(2, [], 131);
+      expect(harnessState?.revisions).toEqual({});
+    });
+
+    it('failures back off through the coordinator', async () => {
+      await mountHarness();
+      let failed = 1;
+      const failPending = async () => {
+        for (; failed < syncCalls.length; failed += 1) await fail(failed);
+      };
+      let revision = 2;
+      // A live detach every 500 ms, every request fails
+      const run = async (ms: number) => {
+        for (let t = 0; t < ms; t += 500) {
+          await emit(...detach(revision, revision === 2 ? 65 : 1));
+          revision = revision === 2 ? 67 : revision + 1;
+          await failPending();
+          await advance(500);
+        }
+      };
+
+      // Threshold sync at 0, retries at 1 s, 5 s, 21 s, then the cool-down
+      await run(36500);
+      expect(syncCalls).toHaveLength(1 + 4);
+      expect(warn).toHaveBeenCalledTimes(1);
+      // The cool-down ends at 37 s and serves the coalesced trigger
+      await run(1000);
+      expect(syncCalls).toHaveLength(1 + 5);
+    });
+
+    describe('a view id change or unmount with a pending request drops its response', () => {
+      let idState: CustomElementsState | null;
+      const IdHarness: React.FC<{ id: string }> = ({ id }) => {
+        idState = useFlowViewSession(id, true);
+        return null;
+      };
+      const pendingThresholdSync = async () => {
+        idState = null;
+        await render(<IdHarness id="v1" />);
+        currentViewId = 'v1';
+        await resolveSync(0, [{ revision: 1 }], 1);
+        await emit(...detach(2, 65));
+        expect(syncCalls).toHaveLength(2);
+        // Arms the trailing timer
+        await emit(...detach(67, 1));
+      };
+
+      it('view id change', async () => {
+        await pendingThresholdSync();
+        await render(<IdHarness id="v2" />);
+        expect(syncCalls).toHaveLength(3);
+        expect(syncCalls[2]!.viewId).toBe('v2');
+
+        await resolveSync(1, [{ instance_id: 'stale' }], 100);
+        expect(idState).toBeNull();
+        await advance(60000);
+        expect(syncCalls).toHaveLength(3);
+
+        await resolveSync(2, [], 5);
+        expect(idState).toEqual({ cursor: 5, records: {}, revisions: {} });
+      });
+
+      it('unmount', async () => {
+        await pendingThresholdSync();
+        await act(async () => tree!.unmount());
+        tree = undefined;
+        await resolveSync(1, [], 100);
+        await advance(60000);
+        expect(syncCalls).toHaveLength(2);
+      });
+    });
   });
 });
