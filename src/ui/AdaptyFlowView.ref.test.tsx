@@ -1,5 +1,6 @@
 import React, { createRef } from 'react';
 import renderer, { act, ReactTestRenderer } from 'react-test-renderer';
+import { TurboModuleRegistry } from 'react-native';
 import type { AdaptyFlow } from '@/types';
 import type { NativeAdaptyFlowViewProps } from './types';
 
@@ -38,9 +39,16 @@ import { $bridge } from '@/bridge';
 import { AdaptyFlowView, type AdaptyFlowViewRef } from './AdaptyFlowView';
 
 const mockRequest = $bridge.request as jest.Mock;
+const mockSyncHandle = jest.fn(async (method: string) =>
+  method === 'flow_view_sync'
+    ? JSON.stringify({ records: [], cursor: 0 })
+    : '{}',
+);
 
 const flowA = (): AdaptyFlow =>
   ({ id: 'a', version: 1 }) as unknown as AdaptyFlow;
+const flowB = (): AdaptyFlow =>
+  ({ id: 'b', version: 1 }) as unknown as AdaptyFlow;
 
 let tree: ReactTestRenderer | undefined;
 
@@ -68,6 +76,10 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     tree = undefined;
     mockRequest.mockReset();
     mockRequest.mockResolvedValue(true);
+    mockSyncHandle.mockClear();
+    (TurboModuleRegistry.get as jest.Mock).mockImplementation(() => ({
+      handle: mockSyncHandle,
+    }));
   });
 
   afterEach(async () => {
@@ -118,6 +130,30 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     await expect(ref.current!.sendAppMessage({ a: 1 })).rejects.toBe(
       nativeError,
     );
+    expect(sentBody(0)['id']).toBe(hostViewId());
+  });
+
+  it('lets the native error propagate before the view registered', async () => {
+    let resolveSync!: () => void;
+    mockSyncHandle.mockImplementationOnce(
+      () =>
+        new Promise<string>(resolve => {
+          resolveSync = () =>
+            resolve(JSON.stringify({ records: [], cursor: 0 }));
+        }),
+    );
+    const ref = createRef<AdaptyFlowViewRef>();
+    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    // Barrier pending: only the placeholder is mounted
+    expect(tree!.root.findAllByType('AdaptyFlowView' as never)).toHaveLength(0);
+
+    const nativeError = new Error('viewNotFound');
+    mockRequest.mockRejectedValueOnce(nativeError);
+    await expect(ref.current!.sendAppMessage({ a: 1 })).rejects.toBe(
+      nativeError,
+    );
+
+    await act(async () => resolveSync());
     expect(sentBody(0)['id']).toBe(hostViewId());
   });
 
@@ -262,6 +298,82 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     expect(sentBody(0)).toMatchObject({ id: oldId, payload: { step: 1 } });
     expect(sentBody(1)).toMatchObject({ id: newId, payload: { step: 2 } });
     expect(ref.current).toBe(handle);
+  });
+
+  it('keeps the old id for a started call across a configuration switch', async () => {
+    const ref = createRef<AdaptyFlowViewRef>();
+    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    const oldId = hostViewId();
+    const handle = ref.current!;
+
+    let resolveFirst!: (value: unknown) => void;
+    mockRequest.mockImplementationOnce(
+      () => new Promise(resolve => (resolveFirst = resolve)),
+    );
+    const first = handle.sendAppMessage({ step: 1 });
+
+    await render(<AdaptyFlowView ref={ref} flow={flowB()} />);
+    const newId = hostViewId();
+    expect(newId).not.toBe(oldId);
+
+    const second = handle.sendAppMessage({ step: 2 });
+    resolveFirst(true);
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+
+    expect(sentBody(0)).toMatchObject({ id: oldId, payload: { step: 1 } });
+    expect(sentBody(1)).toMatchObject({ id: newId, payload: { step: 2 } });
+    expect(ref.current).toBe(handle);
+  });
+
+  it('serves a sibling layout effect the id during a same-id update', async () => {
+    const ref = createRef<AdaptyFlowViewRef>();
+    const calls: Promise<void>[] = [];
+    const Sibling = ({ active }: { active: boolean }) => {
+      React.useLayoutEffect(() => {
+        if (active) calls.push(ref.current!.sendAppMessage({ step: 'sync' }));
+      });
+      return null;
+    };
+    const app = (onAppeared: () => boolean, active: boolean) => (
+      <>
+        {/* Before the view: its layout effect runs ahead of the view's */}
+        <Sibling active={active} />
+        <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={onAppeared} />
+      </>
+    );
+
+    await render(app(() => false, false));
+    const id = hostViewId();
+    await render(app(() => true, true));
+
+    expect(calls).toHaveLength(1);
+    await expect(calls[0]).resolves.toBeUndefined();
+    expect(sentBody(0)).toMatchObject({ id, payload: { step: 'sync' } });
+  });
+
+  it('rejects while hidden by <Activity> and resumes when shown', async () => {
+    const ref = createRef<AdaptyFlowViewRef>();
+    const app = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <AdaptyFlowView ref={ref} flow={flowA()} />
+      </React.Activity>
+    );
+    await render(app('visible'));
+    const id = hostViewId();
+    const handle = ref.current!;
+
+    await render(app('hidden'));
+    await expect(handle.sendAppMessage({ a: 1 })).rejects.toThrow(
+      'View reference not found',
+    );
+    expect(sendCalls()).toHaveLength(0);
+
+    await render(app('visible'));
+    await expect(
+      ref.current!.sendAppMessage({ a: 2 }),
+    ).resolves.toBeUndefined();
+    expect(sentBody(0)).toMatchObject({ id, payload: { a: 2 } });
   });
 
   it('rejects without a bridge call after unmount', async () => {

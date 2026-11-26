@@ -14,7 +14,7 @@ import {
 interface PropSchema {
   name: string;
   optional: boolean;
-  typeAnnotation: { type: string };
+  typeAnnotation: { type: string; elementType?: { type: string } };
 }
 
 interface ComponentSchema {
@@ -45,6 +45,8 @@ const COMPONENTS = [
     name: 'AdaptyFlowView',
     spec: 'src/specs/AdaptyFlowViewNativeComponent.ts',
     props: ['viewId', 'flowJson'],
+    // native setters arrive with the per-view resolver
+    stringArrayProps: ['customElementTypes'],
     android:
       'android/src/main/kotlin/com/adapty/react/AdaptyFlowViewManager.kt',
     iosLegacy: 'ios/AdaptyFlowViewManager.m',
@@ -53,6 +55,7 @@ const COMPONENTS = [
     name: 'AdaptyOnboardingView',
     spec: 'src/specs/AdaptyOnboardingViewNativeComponent.ts',
     props: ['viewId', 'onboardingJson'],
+    stringArrayProps: [],
     android:
       'android/src/main/kotlin/com/adapty/react/AdaptyOnboardingViewManager.kt',
     iosLegacy: 'ios/AdaptyOnboardingViewManager.m',
@@ -99,11 +102,24 @@ function pluginViewConfig(spec: string): unknown {
 }
 
 describe.each(COMPONENTS)('$name component spec', c => {
-  it('declares exactly the native props, as required strings, with no events or commands', () => {
+  it('declares exactly the native props: required strings and optional string arrays, with no events or commands', () => {
     const component = parseComponent(c.spec, c.name);
     expect(
-      component.props.map(p => [p.name, p.typeAnnotation.type, p.optional]),
-    ).toEqual(c.props.map(p => [p, 'StringTypeAnnotation', false]));
+      component.props.map(p => [
+        p.name,
+        p.typeAnnotation.type,
+        p.typeAnnotation.elementType?.type,
+        p.optional,
+      ]),
+    ).toEqual([
+      ...c.props.map(p => [p, 'StringTypeAnnotation', undefined, false]),
+      ...c.stringArrayProps.map(p => [
+        p,
+        'ArrayTypeAnnotation',
+        'StringTypeAnnotation',
+        true,
+      ]),
+    ]);
     expect(component.events).toEqual([]);
     expect(component.commands).toEqual([]);
   });
@@ -115,7 +131,7 @@ describe.each(COMPONENTS)('$name component spec', c => {
     );
     expect(
       [...src.matchAll(/@ReactProp\(name = "(\w+)"\)/g)].map(m => m[1]),
-    ).toEqual(c.props);
+    ).toEqual([...c.props, ...c.stringArrayProps]);
   });
 
   it('matches the iOS legacy view manager exports', () => {
