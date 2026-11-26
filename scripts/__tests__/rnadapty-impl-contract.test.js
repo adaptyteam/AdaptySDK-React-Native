@@ -122,4 +122,33 @@ describe('Custom element sendMessage waits for the slot bind', () => {
     const module = read('android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyReactModule.kt');
     expect(module).toMatch(/AdaptyCustomElementSlots\.sendMessage\([\s\S]*?\)\s*\{\s*sent ->/);
   });
+
+  // Completions run only after the lifecycle transition, so a completion that re-attaches sees a finished detach
+  const body = (source, signature) => {
+    const match = source.match(new RegExp(`\\n    ${signature} \\{([\\s\\S]*?)\\n    \\}`));
+    expect(match).not.toBeNull();
+    return match[1];
+  };
+  const order = (text, names) => names.map((name) => text.indexOf(name));
+
+  it.each([
+    ['iOS', ['ios', 'AdaptyCustomElements.swift'], 'func'],
+    ['Android', ['android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyCustomElements.kt'], 'fun'],
+  ])('%s settles held sends after the lifecycle transition', (_platform, file, fn) => {
+    const source = read(...file);
+    const settle = 'failPendingSends()';
+    expect(body(source, `${fn} endAttachment\\(\\)`)).not.toContain(settle);
+    expect(body(source, `${fn} hostDidClose\\(\\)`)).not.toContain(settle);
+    const inOrder = (text, names) => {
+      const steps = order(text, names);
+      expect(steps.every((i) => i >= 0)).toBe(true);
+      expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    };
+    inOrder(body(source, `${fn} detach\\(\\)`), ['endAttachment()', settle]);
+    const close = body(source, `${fn} close\\(\\)`);
+    expect(close).not.toContain('detach()');
+    inOrder(close, ['endAttachment()', 'isClosed = true', 'hostDidClose()', settle]);
+    const attach = body(source, `(?:private )?${fn} attach\\(\\)`);
+    expect(attach.trimEnd().endsWith(settle)).toBe(true);
+  });
 });

@@ -102,14 +102,15 @@ final class AdaptyCustomElementHost {
     }
 
     /// Held instances emit `attached: false` first, then the host closes so late callbacks and re-attaches
-    /// cannot register anything
+    /// cannot register anything. Held sends are settled only once the host is closed
     func close() {
         guard !isClosed else { return }
         let instances = attached.values.sorted { $0.revision < $1.revision }
-        instances.forEach { $0.detach() }
+        instances.forEach { $0.endAttachment() }
         isClosed = true
         attached.removeAll()
         instances.forEach { $0.hostDidClose() }
+        instances.forEach { $0.failPendingSends() }
     }
 }
 
@@ -232,16 +233,16 @@ final class AdaptyCustomElementInstance {
     }
 
     func end() {
-        detach()
+        endAttachment()
         ended = true
-        failPendingSends()
         context = nil
+        failPendingSends()
     }
 
+    /// The host settles held sends after this
     func hostDidClose() {
         attached = false
         unbindSlot()
-        failPendingSends()
         context = nil
     }
 
@@ -345,20 +346,27 @@ final class AdaptyCustomElementInstance {
     private func attach() {
         guard !ended, !attached, !host.isClosed else { return }
         resetOffer()
-        failPendingSends()
         attached = true
         attachSeq += 1
         host.register(self)
         emit(.attach)
         layout.invalidate(.attach)
+        // Sends of an earlier attach, settled after the transition
+        failPendingSends()
     }
 
     func detach() {
+        endAttachment()
+        // Settled after the transition: a completion may start a new attach
+        failPendingSends()
+    }
+
+    /// Detach without settling held sends; the caller settles them once its transition is complete
+    func endAttachment() {
         guard attached else { return }
         attached = false
         resetOffer()
         unbindSlot()
-        failPendingSends()
         host.unregister(self)
         emit(.detach)
     }
@@ -485,8 +493,10 @@ final class AdaptyCustomElementInstance {
     /// Dispatches held sends in request order after a bind; each entry is re-checked right before dispatch
     private func flushPendingSends() {
         guard !draining, let boundSlot = slot else { return }
+        let drainedAttachSeq = attachSeq
         draining = true
-        while !pendingSends.isEmpty {
+        // A completion that changes the attachment stops the drain; that transition settled the earlier sends
+        while !pendingSends.isEmpty, attached, attachSeq == drainedAttachSeq {
             let entry = pendingSends.removeFirst()
             // An expired entry is never dispatched, even when its timer has not fired yet
             if DispatchTime.now() < entry.deadline, attached, !host.isClosed, entry.attachSeq == attachSeq,
@@ -498,10 +508,12 @@ final class AdaptyCustomElementInstance {
             }
         }
         draining = false
+        // Sends of a newer attach whose bind came during the drain
+        if slot != nil, !pendingSends.isEmpty { flushPendingSends() }
     }
 
-    /// Detach, a new attach, host close or disposal: every held send resolves false
-    private func failPendingSends() {
+    /// Detach, a new attach, host close or disposal, after the transition: every held send resolves false
+    func failPendingSends() {
         guard !pendingSends.isEmpty else { return }
         let entries = pendingSends
         pendingSends.removeAll()
