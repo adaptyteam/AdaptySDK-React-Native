@@ -126,6 +126,21 @@ export const DEFAULT_FLOW_EVENT_HANDLERS: FlowEventHandlers = {
 };
 
 /**
+ * Handlers for events of a view configuration that is no longer committed
+ * (replaced or not committed yet): the default results without UI side
+ * effects or warnings; a permission request is answered `denied`.
+ * @internal
+ */
+export const STALE_FLOW_EVENT_HANDLERS: FlowEventHandlers = {
+  ...DEFAULT_FLOW_EVENT_HANDLERS,
+  onUrlPress: () => false,
+  onRequestAppReview: () => false,
+  onRequestPermission: async () => ({ status: 'denied' as const }),
+  onObserverPurchaseInitiated: () => false,
+  onObserverRestoreInitiated: () => false,
+};
+
+/**
  * @internal
  */
 export const DEFAULT_ONBOARDING_EVENT_HANDLERS: Partial<OnboardingEventHandlers> =
@@ -136,6 +151,7 @@ export const DEFAULT_ONBOARDING_EVENT_HANDLERS: Partial<OnboardingEventHandlers>
 export type NativeAdaptyFlowViewProps = ViewProps & {
   viewId: string;
   flowJson: string;
+  customElementTypes?: ReadonlyArray<string>;
 };
 
 export type NativeAdaptyOnboardingViewProps = ViewProps & {

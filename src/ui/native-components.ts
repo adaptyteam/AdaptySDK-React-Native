@@ -9,7 +9,7 @@ import type {
 /** @internal */
 export const FLOW_VIEW_CONFIG = {
   uiViewClassName: 'AdaptyFlowView',
-  validAttributes: { viewId: true, flowJson: true },
+  validAttributes: { viewId: true, flowJson: true, customElementTypes: true },
 } as const;
 
 /** @internal */

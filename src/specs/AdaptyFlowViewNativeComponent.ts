@@ -6,6 +6,7 @@ import { codegenNativeComponent } from 'react-native';
 export interface NativeProps extends ViewProps {
   viewId: string;
   flowJson: string;
+  customElementTypes?: ReadonlyArray<string>;
 }
 
 export default codegenNativeComponent<NativeProps>(

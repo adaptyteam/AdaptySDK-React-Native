@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { ViewProps } from 'react-native';
+import { View, ViewProps, type ViewStyle } from 'react-native';
 import { getFlowCustomLocalizationResolver } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
 import { coderFactory } from '@/coders/factory';
@@ -20,8 +20,17 @@ import { useFlowEventSubscription } from './use-flow-event-subscription';
 import { DEFAULT_PARAMS } from './flow-view-controller';
 import { AdaptyFlowViewMock } from './AdaptyFlowView.mock';
 import { AdaptyFlowViewHost } from './native-components';
+import {
+  AdaptyCustomElements,
+  CustomElementSlots,
+  useFlowViewSession,
+} from './custom-elements';
 import { sendAppMessageRequest } from './send-app-message';
 import { useFlowLocalizationResolverId } from './use-flow-localization-resolver';
+
+// Appended after the user style of a host with RN custom elements, so slots
+// start at its left edge
+const ORIGIN_BOUNDARY: ViewStyle = { direction: 'ltr' };
 
 /**
  * Full default params for the embedded component: the shared
@@ -101,6 +110,19 @@ export type AdaptyFlowViewProps = ViewProps & {
   onRequestPermission?: FlowEventHandlers['onRequestPermission'];
   onObserverPurchaseInitiated?: FlowEventHandlers['onObserverPurchaseInitiated'];
   onObserverRestoreInitiated?: FlowEventHandlers['onObserverRestoreInitiated'];
+  /**
+   * POC: components rendering custom elements with React Native, keyed by
+   * `custom_type`. Other types draw their `fallback`.
+   *
+   * @remarks
+   * The set of keys is part of the view configuration: changing it recreates
+   * the native view (the flow reopens). A new map object with the same keys
+   * changes nothing.
+   *
+   * Keep component identities stable (define them at module level): an inline
+   * component recreated on every render remounts and loses its state.
+   */
+  customElements?: AdaptyCustomElements;
 };
 
 /**
@@ -153,6 +175,7 @@ const AdaptyFlowViewComponent = (
     onRequestPermission,
     onObserverPurchaseInitiated,
     onObserverRestoreInitiated,
+    customElements,
     ...rest
   }: AdaptyFlowViewProps,
   ref: React.ForwardedRef<AdaptyFlowViewRef>,
@@ -161,6 +184,11 @@ const AdaptyFlowViewComponent = (
 
   // Tracked by value, so an inline params object doesn't re-encode
   const paramsKey = JSON.stringify(params);
+  const typesKey = JSON.stringify(Object.keys(customElements ?? {}).sort());
+  const customElementTypes = useMemo(
+    () => (typesKey === '[]' ? undefined : (JSON.parse(typesKey) as string[])),
+    [typesKey],
+  );
 
   // Stable while a resolver is set, so a new resolver function keeps the view
   const resolverId = useFlowLocalizationResolverId(
@@ -181,18 +209,24 @@ const AdaptyFlowViewComponent = (
     // params is tracked by value via paramsKey (functions are dropped)
   }, [flow, paramsKey, resolverId]);
 
-  // A new configuration gets a new id: native viewId and host key. Updated
-  // during render (not via a ref), so an uncommitted render can't shift seq
+  // A new configuration key gets a new id: native viewId and host key.
+  // Updated during render (not via a ref), so an uncommitted render can't
+  // shift seq. Memoised: element updates re-render without re-serialising
+  const configKey = useMemo(
+    () => JSON.stringify([flowJson, typesKey]),
+    [flowJson, typesKey],
+  );
   const [configuration, setConfiguration] = useState(() => ({
-    key: flowJson,
+    key: configKey,
     seq: 0,
+    id: `${flow.id}_${reactId}:0`,
   }));
-  let seq = configuration.seq;
-  if (configuration.key !== flowJson) {
-    seq = configuration.seq + 1;
-    setConfiguration({ key: flowJson, seq });
+  let viewId = configuration.id;
+  if (configuration.key !== configKey) {
+    const seq = configuration.seq + 1;
+    viewId = `${flow.id}_${reactId}:${seq}`;
+    setConfiguration({ key: configKey, seq, id: viewId });
   }
-  const viewId = `${flow.id}_${reactId}:${seq}`;
 
   const committedIdRef = useFlowEventSubscription(
     {
@@ -229,13 +263,34 @@ const AdaptyFlowViewComponent = (
     [],
   );
 
+  // Event barrier: a passive effect, so it follows the layout-phase
+  // subscription of useFlowEventSubscription
+  const elements = useFlowViewSession(viewId, customElementTypes !== undefined);
+
+  if (!elements) {
+    // Keeps the layout until the host of this configuration may mount
+    return <View {...rest} />;
+  }
+
   return (
     <NativeAdaptyFlowView
       {...rest}
       key={viewId}
       viewId={viewId}
       flowJson={flowJson}
-    />
+      {...(customElementTypes && {
+        customElementTypes,
+        style: [rest.style, ORIGIN_BOUNDARY],
+      })}
+    >
+      {customElements && customElementTypes ? (
+        <CustomElementSlots
+          viewId={viewId}
+          elements={elements}
+          components={customElements}
+        />
+      ) : null}
+    </NativeAdaptyFlowView>
   );
 };
 
@@ -289,8 +344,9 @@ const AdaptyFlowViewComponent = (
  *
  * Pass a ref to send messages to the flow script, see {@link AdaptyFlowViewRef}.
  *
- * A change of `flow` or `params` (compared by encoded value) is a new view
- * configuration: the native view is remounted with a new view id.
+ * A change of `flow`, `params` (compared by encoded value) or of the set of
+ * `customElements` types is a new view configuration: the native view is
+ * remounted with a new view id.
  * `localizationStrategy.customResolver` is compared by presence only: swapping
  * the function does not recreate the view (the latest committed one is asked
  * when the native view is created); adding or removing it does. The resolver
