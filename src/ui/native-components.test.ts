@@ -45,7 +45,11 @@ describe('native components', () => {
       name: 'AdaptyFlowView',
       config: {
         uiViewClassName: 'AdaptyFlowView',
-        validAttributes: { viewId: true, flowJson: true },
+        validAttributes: {
+          viewId: true,
+          flowJson: true,
+          customElementTypes: true,
+        },
       },
     });
     expect(m.AdaptyOnboardingViewHost).toEqual({

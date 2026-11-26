@@ -52,18 +52,42 @@ describe('Swift wrapper views ObjC contract', () => {
   // The Fabric component views declare the wrappers by hand too, and reach them by name
   const read = (file) => fs.readFileSync(path.join(IOS, file), 'utf8');
   const WRAPPERS = [
-    { cls: 'AdaptyFlowWrapperView', swift: 'AdaptyFlowWrapperView.swift', mm: 'AdaptyFlowComponentView.mm', props: ['flowJson', 'viewId'] },
+    {
+      cls: 'AdaptyFlowWrapperView',
+      swift: 'AdaptyFlowWrapperView.swift',
+      mm: 'AdaptyFlowComponentView.mm',
+      props: ['flowJson', 'viewId'],
+      // other members, each with its Swift declaration
+      extra: {
+        customElementTypes: /@objc\(customElementTypes\) public var customElementTypes: \[String\]/,
+        dispose: /@objc\(dispose\)\s*public func dispose\(\)/,
+      },
+    },
     {
       cls: 'AdaptyOnboardingWrapperView',
       swift: 'AdaptyOnboardingWrapperView.swift',
       mm: 'AdaptyOnboardingComponentView.mm',
       props: ['onboardingJson', 'viewId'],
+      extra: {},
     },
   ];
 
-  it.each(WRAPPERS)('pins $cls on both sides', ({ cls, swift, mm, props }) => {
-    expect(declaredSelectors(read(mm), cls)).toEqual(props);
+  it.each(WRAPPERS)('pins $cls on both sides', ({ cls, swift, mm, props, extra }) => {
+    expect(declaredSelectors(read(mm), cls)).toEqual([...props, ...Object.keys(extra)].sort());
     expect(read(swift)).toMatch(new RegExp(`@objc\\(${cls}\\)\\s*public final class ${cls}: UIView`));
     for (const p of props) expect(read(swift)).toMatch(new RegExp(`@objc\\(${p}\\) public var ${p}: NSString`));
+    for (const pattern of Object.values(extra)) expect(read(swift)).toMatch(pattern);
+  });
+
+  it('pins the custom element slot registry on both sides', () => {
+    const selectors = [
+      'bindSlot:viewId:instanceId:attachSeq:',
+      'didMountForViewId:',
+      'unbindSlot:viewId:instanceId:',
+    ];
+    expect(declaredSelectors(read('AdaptyFlowComponentView.mm'), 'AdaptyCustomElementSlots')).toEqual(selectors);
+    const swift = read('AdaptyCustomElements.swift');
+    expect(swift).toContain('@objc(AdaptyCustomElementSlots)');
+    for (const s of selectors) expect(swift).toContain(`@objc(${s})`);
   });
 });

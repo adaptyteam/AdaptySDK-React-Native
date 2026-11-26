@@ -10,6 +10,8 @@ jest.mock('./create-flow-event-handlers', () => ({
 import { useFlowEventSubscription } from './use-flow-event-subscription';
 import { createFlowEventHandlers } from './create-flow-event-handlers';
 import type { FlowEventHandlers } from './types';
+import { adapty } from '@/adapty-instance';
+import { Log } from '@/logger';
 
 const mockCreate = createFlowEventHandlers as jest.MockedFunction<
   typeof createFlowEventHandlers
@@ -282,5 +284,262 @@ describe('useFlowEventSubscription', () => {
     (passed.onError as (error: unknown) => void)(new Error('boom'));
     expect(h2).toHaveBeenCalledTimes(1);
     expect(h1).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the DEFAULT handler for a viewId that is no longer committed', () => {
+    const onCloseButtonPress = jest.fn(() => false);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(el({ onCloseButtonPress }, 'v1'));
+    });
+    const oldWrappers = mockCreate.mock.calls[0]![0];
+    act(() => {
+      renderer.update(el({ onCloseButtonPress }, 'v2'));
+    });
+    const newWrappers = mockCreate.mock.calls[1]![0];
+
+    // DEFAULT onCloseButtonPress returns true
+    expect((oldWrappers.onCloseButtonPress as () => boolean)()).toBe(true);
+    expect(onCloseButtonPress).not.toHaveBeenCalled();
+    expect((newWrappers.onCloseButtonPress as () => boolean)()).toBe(false);
+    expect(onCloseButtonPress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useFlowEventSubscription: commit-published handlers', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  // Renders the harness and, when `suspend`, a sibling that suspends after it
+  function App(props: {
+    handlers: Partial<FlowEventHandlers>;
+    viewId: string;
+    suspend: Promise<void> | null;
+  }) {
+    return React.createElement(
+      React.Suspense,
+      { fallback: null },
+      el(props.handlers, props.viewId),
+      props.suspend
+        ? React.createElement(Suspender, { promise: props.suspend })
+        : null,
+    );
+  }
+  function Suspender({ promise }: { promise: Promise<void> }): null {
+    React.use(promise);
+    return null;
+  }
+
+  it.each([
+    ['the same id', 'v1'],
+    ['a new id', 'v2'],
+  ])(
+    'keeps the committed handlers while a transition to %s is suspended',
+    async (_label, nextId) => {
+      const first = jest.fn(() => false);
+      const next = jest.fn(() => false);
+      const pending = new Promise<void>(() => undefined);
+
+      let renderer!: TestRenderer.ReactTestRenderer;
+      act(() => {
+        renderer = TestRenderer.create(
+          React.createElement(App, {
+            handlers: { onAppeared: first },
+            viewId: 'v1',
+            suspend: null,
+          }),
+        );
+      });
+      const committed = mockCreate.mock.calls[0]![0];
+
+      await act(async () => {
+        React.startTransition(() => {
+          renderer.update(
+            React.createElement(App, {
+              handlers: { onAppeared: next },
+              viewId: nextId,
+              suspend: pending,
+            }),
+          );
+        });
+      });
+      // The transition did not commit: still one subscription for v1
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+
+      (committed.onAppeared as (view: { id: string }) => boolean)({ id: 'v1' });
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(next).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    },
+  );
+
+  it('skips user handlers and default UI actions for a stale id', async () => {
+    const openWebUrl = jest
+      .spyOn(adapty, 'openWebUrl')
+      .mockResolvedValue(undefined);
+    const requestAppReview = jest
+      .spyOn(adapty, 'requestAppReview')
+      .mockResolvedValue(undefined);
+    const warn = jest.spyOn(Log, 'warn').mockImplementation(() => undefined);
+
+    const user = {
+      onUrlPress: jest.fn(() => false),
+      onRequestAppReview: jest.fn(() => false),
+      onRequestPermission: jest.fn(async () => ({
+        status: 'granted' as const,
+      })),
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(el(user, 'v1'));
+    });
+    const stale = mockCreate.mock.calls[0]![0];
+    act(() => {
+      renderer.update(el(user, 'v2'));
+    });
+
+    expect(stale.onUrlPress!('https://adapty.io', 'browser_out_app')).toBe(
+      false,
+    );
+    expect(stale.onRequestAppReview!()).toBe(false);
+    await expect(
+      stale.onRequestPermission!('camera' as never, undefined as never),
+    ).resolves.toEqual({ status: 'denied' });
+    expect(
+      stale.onObserverPurchaseInitiated!(
+        {} as never,
+        () => undefined,
+        () => undefined,
+      ),
+    ).toBe(false);
+
+    Object.values(user).forEach(fn => expect(fn).not.toHaveBeenCalled());
+    expect(openWebUrl).not.toHaveBeenCalled();
+    expect(requestAppReview).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+
+    // Without user handlers the committed id still runs the defaults
+    const fresh = mockCreate.mock.calls[1]![0];
+    act(() => {
+      renderer.update(el({}, 'v2'));
+    });
+    fresh.onUrlPress!('https://adapty.io', 'browser_out_app');
+    expect(openWebUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats every id as stale after unmount', () => {
+    const onCloseButtonPress = jest.fn(() => false);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(el({ onCloseButtonPress }, 'v1'));
+    });
+    const wrappers = mockCreate.mock.calls[0]![0];
+    act(() => renderer.unmount());
+
+    expect((wrappers.onCloseButtonPress as () => boolean)()).toBe(true);
+    expect(onCloseButtonPress).not.toHaveBeenCalled();
+  });
+});
+
+describe('useFlowEventSubscription: committed id across commits', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  type Probe = (committedId: string | null) => void;
+
+  function IdHarness(props: {
+    handlers: Partial<FlowEventHandlers>;
+    viewId: string;
+    probe: Probe;
+  }) {
+    const committedIdRef = useFlowEventSubscription(
+      props.handlers,
+      props.viewId,
+    );
+    return React.createElement(Sibling, {
+      read: () => committedIdRef.current,
+      probe: props.probe,
+    });
+  }
+  // Child layout effects run before the parent's, so this reads the id as
+  // left by the previous commit
+  function Sibling(props: { read: () => string | null; probe: Probe }): null {
+    React.useLayoutEffect(() => {
+      props.probe(props.read());
+    });
+    return null;
+  }
+
+  const idEl = (
+    handlers: Partial<FlowEventHandlers>,
+    viewId: string,
+    probe: Probe,
+  ) => React.createElement(IdHarness, { handlers, viewId, probe });
+
+  it('keeps the id and routes current-id events to user handlers during a same-id update', () => {
+    const onAppeared = jest.fn(() => false);
+    const seen: (string | null)[] = [];
+    let wrappers: Partial<FlowEventHandlers> | undefined;
+    const probe: Probe = id => {
+      seen.push(id);
+      // Event of the current id delivered inside the commit
+      if (wrappers)
+        (wrappers.onAppeared as (v: { id: string }) => boolean)({ id: 'x' });
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        idEl({ onAppeared }, 'v1', () => undefined),
+      );
+    });
+    wrappers = mockCreate.mock.calls[0]![0];
+
+    act(() => {
+      renderer.update(idEl({ onAppeared }, 'v1', probe));
+    });
+    expect(seen).toEqual(['v1']);
+    expect(onAppeared).toHaveBeenCalledTimes(1);
+    act(() => renderer.unmount());
+  });
+
+  it('clears the id when hidden by <Activity> and restores it when shown', () => {
+    const onCloseButtonPress = jest.fn(() => false);
+    let committed: (() => string | null) | undefined;
+    function Capture(props: { viewId: string }) {
+      const ref = useFlowEventSubscription(
+        { onCloseButtonPress },
+        props.viewId,
+      );
+      committed = () => ref.current;
+      return null;
+    }
+    const activity = (mode: 'visible' | 'hidden') =>
+      React.createElement(React.Activity, {
+        mode,
+        children: React.createElement(Capture, { viewId: 'v1' }),
+      });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(activity('visible'));
+    });
+    const wrappers = mockCreate.mock.calls[0]![0];
+    expect(committed!()).toBe('v1');
+
+    act(() => renderer.update(activity('hidden')));
+    expect(committed!()).toBeNull();
+    expect((wrappers.onCloseButtonPress as () => boolean)()).toBe(true);
+    expect(onCloseButtonPress).not.toHaveBeenCalled();
+
+    act(() => renderer.update(activity('visible')));
+    expect(committed!()).toBe('v1');
+    act(() => renderer.unmount());
+    expect(committed!()).toBeNull();
   });
 });
