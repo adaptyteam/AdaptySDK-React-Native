@@ -127,15 +127,16 @@ internal class CustomElementHost(
 
     /**
      * Held instances emit `attached: false` first, then the host closes so late callbacks and re-attaches
-     * cannot register anything
+     * cannot register anything. Held sends are settled only once the host is closed
      */
     fun close() {
         if (isClosed) return
         val instances = attached.values.sortedBy { it.revision }
-        instances.forEach { it.detach() }
+        instances.forEach { it.endAttachment() }
         isClosed = true
         attached.clear()
         instances.forEach { it.hostDidClose() }
+        instances.forEach { it.failPendingSends() }
     }
 }
 
@@ -334,30 +335,39 @@ internal class CustomElementInstance(
     fun attach() {
         if (attached || host.isClosed) return
         resetOffer()
-        failPendingSends()
         attached = true
         attachSeq += 1
         host.register(this)
         emit(Publication.ATTACH)
         // A measure follows also when Compose would reuse its cached measurement
         container.adapter.invalidate(InvalidationReason.ATTACH)
+        // Sends of an earlier attach, settled after the transition
+        failPendingSends()
     }
 
-    /** Inactive → slot unbound → out of the registry → `attached: false` emitted */
     fun detach() {
+        endAttachment()
+        // Settled after the transition: a completion may start a new attach
+        failPendingSends()
+    }
+
+    /**
+     * Inactive → slot unbound → out of the registry → `attached: false` emitted. Held sends stay queued;
+     * the caller settles them once its transition is complete
+     */
+    fun endAttachment() {
         if (!attached) return
         attached = false
         container.slot = null
         resetOffer()
-        failPendingSends()
         host.unregister(this)
         emit(Publication.DETACH)
     }
 
+    /** The host settles held sends after this */
     fun hostDidClose() {
         attached = false
         container.slot = null
-        failPendingSends()
         context = null
     }
 
@@ -418,8 +428,10 @@ internal class CustomElementInstance(
     private fun flushPendingSends() {
         val boundSlot = container.slot
         if (draining || boundSlot == null) return
+        val drainedAttachSeq = attachSeq
         draining = true
-        while (pendingSends.isNotEmpty()) {
+        // A completion that changes the attachment stops the drain; that transition settled the earlier sends
+        while (pendingSends.isNotEmpty() && attached && attachSeq == drainedAttachSeq) {
             val entry = pendingSends.removeFirst()
             mainHandler.removeCallbacks(entry)
             val context = context
@@ -430,10 +442,12 @@ internal class CustomElementInstance(
             entry.completion(sent)
         }
         draining = false
+        // Sends of a newer attach whose bind came during the drain
+        if (container.slot != null && pendingSends.isNotEmpty()) flushPendingSends()
     }
 
-    /** Detach, a new attach or host close: every held send resolves false */
-    private fun failPendingSends() {
+    /** Detach, a new attach or host close, after the transition: every held send resolves false */
+    fun failPendingSends() {
         if (pendingSends.isEmpty()) return
         val entries = pendingSends.toList()
         pendingSends.clear()
