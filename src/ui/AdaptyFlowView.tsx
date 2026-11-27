@@ -121,6 +121,9 @@ export type AdaptyFlowViewProps = ViewProps & {
    *
    * Keep component identities stable (define them at module level): an inline
    * component recreated on every render remounts and loses its state.
+   *
+   * With a non-empty map the view renders only the custom element slots:
+   * `children` passed to the view are not rendered.
    */
   customElements?: AdaptyCustomElements;
 };
@@ -267,23 +270,37 @@ const AdaptyFlowViewComponent = (
   // follows the layout-phase subscription of useFlowEventSubscription
   const elements = useFlowViewSession(viewId, customElementTypes !== undefined);
 
-  if (customElementTypes !== undefined && elements === null) {
+  if (customElementTypes === undefined) {
+    // Ordinary flow, as on dev: caller children are forwarded through rest
+    return (
+      <NativeAdaptyFlowView
+        {...rest}
+        key={viewId}
+        viewId={viewId}
+        flowJson={flowJson}
+      />
+    );
+  }
+
+  // Children of a custom element host are slots only: Android does not draw
+  // other children, so caller children are not rendered here
+  const { children: _children, ...hostProps } = rest;
+
+  if (elements === null) {
     // Keeps the layout until the host of this configuration may mount
-    return <View {...rest} />;
+    return <View {...hostProps} />;
   }
 
   return (
     <NativeAdaptyFlowView
-      {...rest}
+      {...hostProps}
       key={viewId}
       viewId={viewId}
       flowJson={flowJson}
-      {...(customElementTypes && {
-        customElementTypes,
-        style: [rest.style, ORIGIN_BOUNDARY],
-      })}
+      customElementTypes={customElementTypes}
+      style={[rest.style, ORIGIN_BOUNDARY]}
     >
-      {customElements && elements ? (
+      {customElements ? (
         <CustomElementSlots
           viewId={viewId}
           elements={elements}

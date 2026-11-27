@@ -998,6 +998,52 @@ describe('flow event ordering of AdaptyFlowView', () => {
     },
   );
 
+  it.each([
+    ['without a map', undefined],
+    ['with an empty map', {}],
+  ])(
+    'forwards caller children to the host of an ordinary flow (%s)',
+    async (_name, customElements) => {
+      await render(
+        <AdaptyFlowView flow={flowA()} customElements={customElements}>
+          <View testID="loading" />
+        </AdaptyFlowView>,
+      );
+      expect(hosts()).toHaveLength(1);
+      expect(
+        hosts()[0]!.findAll(node => node.props['testID'] === 'loading'),
+      ).not.toHaveLength(0);
+      expect(mockLog).not.toContain('handle:flow_view_sync');
+      expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
+    },
+  );
+
+  it('renders only slots in a custom element flow, without caller children', async () => {
+    await mountWithReplay(
+      [{ revision: 1 }],
+      1,
+      <AdaptyFlowView flow={flowA()} customElements={CARDS}>
+        <View testID="loading" />
+      </AdaptyFlowView>,
+    );
+    expect(slotKeys()).toEqual(['adapty-custom-element:i1:1']);
+    expect(
+      tree!.root.findAll(node => node.props['testID'] === 'loading'),
+    ).toHaveLength(0);
+  });
+
+  it('keeps caller children out of the placeholder of a custom element flow', async () => {
+    await render(
+      <AdaptyFlowView flow={flowA()} customElements={CARDS} testID="flow">
+        <View testID="loading" />
+      </AdaptyFlowView>,
+    );
+    expect(hosts()).toHaveLength(0);
+    expect(
+      tree!.root.findAll(node => node.props['testID'] === 'loading'),
+    ).toHaveLength(0);
+  });
+
   it('remounts an empty-map view on a params change without a placeholder', async () => {
     await render(<AdaptyFlowView flow={flowA()} params={{ locale: 'en' }} />);
     const oldHost = hosts()[0];
