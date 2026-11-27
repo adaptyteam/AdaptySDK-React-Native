@@ -2111,6 +2111,29 @@ describe('flow_view_sync resync', () => {
       expect(harnessState?.revisions).toEqual({});
     });
 
+    it('a backward wall-clock adjustment does not delay the trailing check', async () => {
+      await mountHarness();
+      await emit(...detach(2, 65));
+      expect(syncCalls).toHaveLength(2);
+      await emit(...detach(67, 65));
+
+      // The device clock moves back an hour after the threshold trigger
+      const wallNow = Date.now();
+      const dateNow = jest
+        .spyOn(Date, 'now')
+        .mockImplementation(() => wallNow - 3_600_000);
+      try {
+        await resolveSync(1, [], 66);
+        expect(tombstoneIds()).toHaveLength(65);
+        await advance(TOMBSTONE_RESYNC_MIN_INTERVAL_MS - 1);
+        expect(syncCalls).toHaveLength(2);
+        await advance(1);
+        expect(syncCalls).toHaveLength(3);
+      } finally {
+        dateNow.mockRestore();
+      }
+    });
+
     it('failures back off through the coordinator', async () => {
       await mountHarness();
       let failed = 1;

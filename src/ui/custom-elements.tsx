@@ -434,6 +434,12 @@ type Session = {
   elements: CustomElementsState;
 };
 
+// Elapsed-time clock for the pruning interval: wall-clock adjustments do not move it
+const monotonicNow = (): number =>
+  typeof performance === 'object' && typeof performance?.now === 'function'
+    ? performance.now()
+    : Date.now();
+
 /**
  * When `enabled`, installs the custom element subscription and runs the
  * `flow_view_sync` barrier for `viewId`. Returns the element state once a
@@ -609,12 +615,12 @@ export function useFlowViewSession(
       const last = pruneAtRef.current;
       const wait =
         last?.id === viewId
-          ? last.at + TOMBSTONE_RESYNC_MIN_INTERVAL_MS - Date.now()
+          ? last.at + TOMBSTONE_RESYNC_MIN_INTERVAL_MS - monotonicNow()
           : 0;
       // Not queued behind a request in flight: a covering reply commits and
       // re-runs this effect, which cancels the re-check below
       if (wait <= 0 && !syncBusyRef.current?.()) {
-        pruneAtRef.current = { id: viewId, at: Date.now() };
+        pruneAtRef.current = { id: viewId, at: monotonicNow() };
         requestRef.current?.();
       }
       // One re-check while above the threshold: a failed reply commits nothing
