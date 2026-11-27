@@ -214,12 +214,56 @@ describe('Android flow view owner matches dev', () => {
 
     const after = kotlin.match(/override fun onAfterUpdateTransaction\(([\s\S]*?)\n {4}\}/);
     expect(after).not.toBeNull();
-    const fn = after[1];
-    // the flag is consumed before any early return so it never leaks into the next transaction
-    expect(fn).toMatch(/val reapplied = state\.setupPropsApplied\s+state\.setupPropsApplied = false\s+val setup = Setup\(/);
+    // the flag is consumed in every transaction and turned into a pending re-run before any early return
+    expect(after[1]).toMatch(
+      /if \(state\.setupPropsApplied\) state\.rerunPending = true\s+state\.setupPropsApplied = false\s+applyPendingSetup\(view, state\)/,
+    );
+    const apply = kotlin.match(/private fun applyPendingSetup\(([\s\S]*?)\n {4}\}/);
+    expect(apply).not.toBeNull();
     // custom element flows keep the dedupe (host and slots retained)
-    expect(fn).toContain('val rerun = reapplied && setup.types.isEmpty()');
-    expect(fn).toContain('if (setup != state.applied || rerun) setupView(view, state, setup)');
+    expect(apply[1]).toContain('val rerun = state.rerunPending && setup.types.isEmpty()');
+    expect(apply[1]).toContain('if (setup == state.applied && !rerun) {');
+  });
+
+  // Review sequence 1: a presented ordinary flow re-applies the same setup while the Activity is missing,
+  // then an unrelated transaction arrives; the re-run must still happen
+  it('keeps an unapplied setup pending until setupFlowView runs', () => {
+    const setup = kotlin.match(/\n {4}private fun setupView\(([\s\S]*?)\n {4}\}/);
+    expect(setup[0]).toContain('private fun setupView(view: FlowView, state: ViewState, setup: Setup): Boolean');
+    expect(setup[1]).toContain('val activityOwner = reactContext.currentActivity as? ViewModelStoreOwner ?: return false');
+    expect(setup[1]).not.toMatch(/\?: return\n/);
+
+    const apply = kotlin.match(/private fun applyPendingSetup\(([\s\S]*?)\n {4}\}/)[1];
+    // the pending re-run is cleared only when nothing is due or after a successful setup
+    const clears = apply.split('state.rerunPending = false').length - 1;
+    expect(clears).toBe(2);
+    expect(apply).toMatch(/if \(setup == state\.applied && !rerun\) \{\s+state\.rerunPending = false\s+cancelAttachRetry\(view, state\)\s+return\s+\}/);
+    expect(apply).toMatch(/if \(setupView\(view, state, setup\)\) \{\s+state\.rerunPending = false\s+cancelAttachRetry\(view, state\)\s+\} else/);
+    const after = kotlin.match(/override fun onAfterUpdateTransaction\(([\s\S]*?)\n {4}\}/)[1];
+    expect(after).not.toContain('rerunPending = false');
+  });
+
+  // Review sequence 2: Fabric applies props before window attachment and the Activity appears in between;
+  // dev's view.post looked the owner up on attach
+  it('retries a pending setup on window attachment and cancels the retry on drop', () => {
+    const apply = kotlin.match(/private fun applyPendingSetup\(([\s\S]*?)\n {4}\}/)[1];
+    const fallback = apply.slice(apply.indexOf('} else'));
+    expect(fallback).toContain('state.attachRetry == null');
+    expect(fallback).toContain('view.addOnAttachStateChangeListener(retry)');
+    expect(fallback).toMatch(/override fun onViewAttachedToWindow\(v: View\) \{\s+if \(states\[view\] === state\) applyPendingSetup\(view, state\)/);
+
+    const cancel = kotlin.match(/private fun cancelAttachRetry\(([\s\S]*?)\n {4}\}/)[1];
+    expect(cancel).toContain('state.attachRetry?.let(view::removeOnAttachStateChangeListener)');
+    expect(cancel).toContain('state.attachRetry = null');
+
+    const drop = kotlin.match(/override fun onDropViewInstance\(([\s\S]*?)\n {4}\}/)[1];
+    const removeRetry = drop.indexOf('state?.attachRetry?.let(view::removeOnAttachStateChangeListener)');
+    expect(removeRetry).toBeGreaterThan(drop.indexOf('states.remove(view)'));
+    // the close order of the applied setup is unchanged
+    const order = ['state?.token?.close()', 'state?.stopObserving?.invoke()', 'state?.host?.let(AdaptyCustomElementSlots::close)', 'flowUiManager?.clearFlowView(view)'];
+    const positions = order.map(s => drop.indexOf(s));
+    expect(positions.every(p => p > removeRetry)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
   });
 
   it('installs no view model store owner of its own', () => {

@@ -44,6 +44,10 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         var applied: Setup? = null
         /** viewId or flowJson applied in the current props transaction (Fabric re-sends both on an Activity reveal) */
         var setupPropsApplied = false
+        /** Re-run of an ordinary flow requested by a prop application and not applied yet (no Activity) */
+        var rerunPending = false
+        /** Looks the owner up again on window attachment while a setup is pending, as dev's view.post */
+        var attachRetry: View.OnAttachStateChangeListener? = null
         /** Host this view opened; closed by identity so a newer host with the same view id survives */
         var host: CustomElementHost? = null
         var token: SetupToken? = null
@@ -70,7 +74,8 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
 
     override fun onDropViewInstance(view: FlowView) {
         val state = states.remove(view)
-        // Token and host closed first: late callbacks and re-attaches cannot register anything
+        state?.attachRetry?.let(view::removeOnAttachStateChangeListener)
+        // Retry, token and host closed first: late callbacks and re-attaches cannot set up or register anything
         state?.token?.close()
         state?.stopObserving?.invoke()
         state?.host?.let(AdaptyCustomElementSlots::close)
@@ -107,13 +112,41 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
     override fun onAfterUpdateTransaction(view: FlowView) {
         super.onAfterUpdateTransaction(view)
         val state = state(view)
-        val reapplied = state.setupPropsApplied
+        if (state.setupPropsApplied) state.rerunPending = true
         state.setupPropsApplied = false
+        applyPendingSetup(view, state)
+    }
+
+    /** Applies a due setup; without an Activity it stays pending for the next transaction or attachment */
+    private fun applyPendingSetup(view: FlowView, state: ViewState) {
         val setup = Setup(state.viewId ?: return, state.flowJson ?: return, state.types)
         // As in dev, an ordinary flow re-runs its setup on every viewId / flowJson application;
         // a custom element flow re-runs only on a change, keeping its host and slots
-        val rerun = reapplied && setup.types.isEmpty()
-        if (setup != state.applied || rerun) setupView(view, state, setup)
+        val rerun = state.rerunPending && setup.types.isEmpty()
+        if (setup == state.applied && !rerun) {
+            state.rerunPending = false
+            cancelAttachRetry(view, state)
+            return
+        }
+        if (setupView(view, state, setup)) {
+            state.rerunPending = false
+            cancelAttachRetry(view, state)
+        } else if (state.attachRetry == null) {
+            val retry = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (states[view] === state) applyPendingSetup(view, state)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+            state.attachRetry = retry
+            view.addOnAttachStateChangeListener(retry)
+        }
+    }
+
+    private fun cancelAttachRetry(view: FlowView, state: ViewState) {
+        state.attachRetry?.let(view::removeOnAttachStateChangeListener)
+        state.attachRetry = null
     }
 
     override fun addView(parent: FlowView, child: View, index: Int) {
@@ -182,12 +215,13 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         }
     }
 
-    private fun setupView(view: FlowView, state: ViewState, setup: Setup) {
-        val reactContext = view.context as? ThemedReactContext ?: return
+    /** Returns false when nothing was applied; the setup then stays pending */
+    private fun setupView(view: FlowView, state: ViewState, setup: Setup): Boolean {
+        val reactContext = view.context as? ThemedReactContext ?: return false
         // As in dev: the SDK pins lifecycle and saved state to this owner and keeps its own view model store.
-        // Resolved before the previous setup is closed; without an Activity the next transaction retries
-        val activityOwner = reactContext.currentActivity as? ViewModelStoreOwner ?: return
-        val flowUiManager = flowUiManager ?: return
+        // Resolved before the previous setup is closed
+        val activityOwner = reactContext.currentActivity as? ViewModelStoreOwner ?: return false
+        val flowUiManager = flowUiManager ?: return false
 
         state.token?.close()
         state.stopObserving?.invoke()
@@ -226,5 +260,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
             resolver,
             { token.isActive },
         )
+        return true
     }
 }
