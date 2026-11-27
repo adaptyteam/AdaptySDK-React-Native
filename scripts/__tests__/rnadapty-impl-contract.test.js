@@ -200,6 +200,28 @@ describe('Android flow view owner matches dev', () => {
     expect(fn).toMatch(/flowUiManager\.setupFlowView\(\s*view,\s*activityOwner,/);
   });
 
+  it('re-runs the setup of an ordinary flow on every viewId / flowJson application', () => {
+    // Fabric re-sends both props on an <Activity> reveal; dev re-presents the flow there
+    const viewIdSetter = kotlin.match(/fun setViewId\(([\s\S]*?)\n {4}\}/);
+    const flowJsonSetter = kotlin.match(/fun setFlowJson\(([\s\S]*?)\n {4}\}/);
+    expect(viewIdSetter[1]).toContain('state.setupPropsApplied = true');
+    expect(flowJsonSetter[1]).toContain('state.setupPropsApplied = true');
+    expect(flowJsonSetter[1].indexOf('if (json.isNullOrEmpty()) return')).toBeLessThan(
+      flowJsonSetter[1].indexOf('state.setupPropsApplied = true'),
+    );
+    const types = kotlin.match(/fun setCustomElementTypes\(([\s\S]*?)\n {4}\}/);
+    expect(types[1]).not.toContain('setupPropsApplied');
+
+    const after = kotlin.match(/override fun onAfterUpdateTransaction\(([\s\S]*?)\n {4}\}/);
+    expect(after).not.toBeNull();
+    const fn = after[1];
+    // the flag is consumed before any early return so it never leaks into the next transaction
+    expect(fn).toMatch(/val reapplied = state\.setupPropsApplied\s+state\.setupPropsApplied = false\s+val setup = Setup\(/);
+    // custom element flows keep the dedupe (host and slots retained)
+    expect(fn).toContain('val rerun = reapplied && setup.types.isEmpty()');
+    expect(fn).toContain('if (setup != state.applied || rerun) setupView(view, state, setup)');
+  });
+
   it('installs no view model store owner of its own', () => {
     expect(kotlin).not.toContain('HostViewModelStoreOwner');
     expect(kotlin).not.toContain('setViewTreeViewModelStoreOwner');

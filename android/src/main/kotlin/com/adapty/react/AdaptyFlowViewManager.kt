@@ -42,6 +42,8 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         var flowJson: String? = null
         var types: Set<String> = emptySet()
         var applied: Setup? = null
+        /** viewId or flowJson applied in the current props transaction (Fabric re-sends both on an Activity reveal) */
+        var setupPropsApplied = false
         /** Host this view opened; closed by identity so a newer host with the same view id survives */
         var host: CustomElementHost? = null
         var token: SetupToken? = null
@@ -79,13 +81,17 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
 
     @ReactProp(name = "viewId")
     fun setViewId(view: FlowView, id: String?) {
-        state(view).viewId = id
+        val state = state(view)
+        state.viewId = id
+        state.setupPropsApplied = true
     }
 
     @ReactProp(name = "flowJson")
     fun setFlowJson(view: FlowView, json: String?) {
         if (json.isNullOrEmpty()) return
-        state(view).flowJson = json
+        val state = state(view)
+        state.flowJson = json
+        state.setupPropsApplied = true
     }
 
     @ReactProp(name = "customElementTypes")
@@ -101,8 +107,13 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
     override fun onAfterUpdateTransaction(view: FlowView) {
         super.onAfterUpdateTransaction(view)
         val state = state(view)
+        val reapplied = state.setupPropsApplied
+        state.setupPropsApplied = false
         val setup = Setup(state.viewId ?: return, state.flowJson ?: return, state.types)
-        if (setup != state.applied) setupView(view, state, setup)
+        // As in dev, an ordinary flow re-runs its setup on every viewId / flowJson application;
+        // a custom element flow re-runs only on a change, keeping its host and slots
+        val rerun = reapplied && setup.types.isEmpty()
+        if (setup != state.applied || rerun) setupView(view, state, setup)
     }
 
     override fun addView(parent: FlowView, child: View, index: Int) {
