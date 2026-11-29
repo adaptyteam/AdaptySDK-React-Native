@@ -105,9 +105,9 @@ export const $bridge = {
     if (!_bridge) initBridge(false);
     return _bridge!.addRawEventListener(event, cb);
   },
-  removeAllEventListeners(): void {
+  removeAllEventListeners(keep?: readonly EmitterSubscription[]): void {
     if (!_bridge) initBridge(false);
-    return _bridge!.removeAllEventListeners();
+    return _bridge!.removeAllEventListeners(keep);
   },
   /**
    * Provides access to internal bridge for testing purposes only

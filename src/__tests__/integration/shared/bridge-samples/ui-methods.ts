@@ -277,3 +277,21 @@ export const ADAPTY_UI_REQUEST_APP_REVIEW_RESPONSE_SUCCESS: components['requests
   {
     success: true,
   };
+
+/**
+ * FlowViewDidAnswerLocalization.Request — custom resolver answered 'pt'
+ */
+export const FLOW_VIEW_DID_ANSWER_LOCALIZATION_REQUEST: components['requests']['FlowViewDidAnswerLocalization.Request'] =
+  {
+    method: 'flow_view_did_answer_localization',
+    event_id: 'evt-1',
+    result: 'pt',
+  };
+
+/**
+ * FlowViewDidAnswerLocalization successful response
+ */
+export const FLOW_VIEW_DID_ANSWER_LOCALIZATION_RESPONSE_SUCCESS: components['requests']['FlowViewDidAnswerLocalization.Response'] =
+  {
+    success: true,
+  };

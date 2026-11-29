@@ -78,3 +78,16 @@ export const EVENT_DID_RECEIVE_PROMOTED_PURCHASE: components['events']['Event.Di
       },
     },
   };
+
+/**
+ * FlowViewEvent.DidAskLocalization — a flow view being created asks a custom resolver.
+ */
+export const EVENT_FLOW_VIEW_DID_ASK_LOCALIZATION: components['events']['FlowViewEvent.DidAskLocalization'] =
+  {
+    id: 'flow_view_did_ask_localization',
+    event_id: 'evt-1',
+    resolver_id: 'res-1',
+    preferred_locales: ['pt-BR'],
+    locales: ['en', 'pt'],
+    default_locale: 'en',
+  };

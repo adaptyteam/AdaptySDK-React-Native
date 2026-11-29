@@ -318,9 +318,16 @@ export class MockRequestHandler<Method extends string, Params extends string> {
   /**
    * Remove all event listeners
    */
-  removeAllEventListeners(): void {
-    this.listeners.forEach(listener => listener.remove());
-    this.listeners.clear();
-    this.emitter.removeAllListeners();
+  removeAllEventListeners(keep: readonly EmitterSubscription[] = []): void {
+    [...this.listeners]
+      .filter(listener => !keep.includes(listener))
+      .forEach(listener => {
+        listener.remove();
+        this.listeners.delete(listener);
+      });
+    // Full teardown also drops untracked listeners
+    if (keep.length === 0) {
+      this.emitter.removeAllListeners();
+    }
   }
 }

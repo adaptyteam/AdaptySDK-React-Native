@@ -33,6 +33,7 @@ import {
 } from '@/types';
 import { AdaptyError } from './adapty-error';
 import { shouldEnableMock } from '@/utils';
+import { FlowLocalizationResponder } from '@/ui/flow-localization';
 import type { AdaptyMockConfig } from '@/mock/types';
 
 /**
@@ -76,6 +77,9 @@ export class Adapty {
           ),
         ),
     );
+
+  // Answers flow localization asks from the JS custom resolvers
+  private flowLocalizationResponder = new FlowLocalizationResponder();
 
   // Middleware to call native handle
   async handle<T>(
@@ -199,7 +203,9 @@ export class Adapty {
    * Removes all attached event listeners
    */
   removeAllListeners() {
-    $bridge.removeAllEventListeners();
+    // Keep the SDK's localization subscription: an unanswered ask stalls view creation
+    const subscription = this.flowLocalizationResponder.subscription;
+    $bridge.removeAllEventListeners(subscription ? [subscription] : []);
 
     // Restore SDK's own default promoted-purchase subscription
     this.promotedPurchaseEmitter.restoreAfterBridgeTeardown();
@@ -277,6 +283,7 @@ export class Adapty {
 
     // Subscribe on every activation, including ones the fast-refresh guard (__ignoreActivationOnFastRefresh) skip
     this.promotedPurchaseEmitter.addNativeEventListenerWithDefault();
+    this.flowLocalizationResponder.subscribe();
 
     // call before log ctx calls, so no logs are lost; keep a level set earlier via setLogLevel
     if (params.logLevel) {

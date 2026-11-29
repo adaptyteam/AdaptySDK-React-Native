@@ -129,8 +129,10 @@ export class NativeRequestHandler<
     return subscription;
   }
 
-  removeAllEventListeners(): void {
+  removeAllEventListeners(keep: readonly EmitterSubscription[] = []): void {
     // remove() deletes from the set, so iterate over a copy
-    [...this._listeners].forEach(listener => listener.remove());
+    [...this._listeners]
+      .filter(listener => !keep.includes(listener))
+      .forEach(listener => listener.remove());
   }
 }
