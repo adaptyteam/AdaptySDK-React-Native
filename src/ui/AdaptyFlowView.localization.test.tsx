@@ -1,0 +1,156 @@
+import React from 'react';
+import renderer, { act, ReactTestRenderer } from 'react-test-renderer';
+import type { FlowDidAskLocalizationEvent } from '@adapty/core';
+import type { AdaptyFlow } from '@/types';
+import type { NativeAdaptyFlowViewProps } from './types';
+
+jest.mock('@/coders/factory', () => ({
+  coderFactory: {
+    createFlowCoder: () => ({
+      encode: (flow: { id: string; version: number }) => ({ ...flow }),
+    }),
+    // Real params coder: custom_id must reach localization_strategy
+    createUiCreateFlowViewParamsCoder: () =>
+      jest
+        .requireActual('@/coders/factory')
+        .coderFactory.createUiCreateFlowViewParamsCoder(),
+  },
+}));
+
+jest.mock('@/utils', () => ({
+  ...jest.requireActual('@/utils'),
+  shouldEnableMock: () => false,
+}));
+
+jest.mock('./native-components', () => ({
+  AdaptyFlowViewHost: 'AdaptyFlowView',
+}));
+
+jest.mock('@/bridge', () => ({
+  $bridge: {
+    addRawEventListener: () => ({ remove: () => undefined }),
+    request: jest.fn(),
+  },
+}));
+
+jest.mock('./create-flow-event-handlers', () => ({
+  createFlowEventHandlers: jest.fn(() => () => undefined),
+}));
+
+import { AdaptyFlowView } from './AdaptyFlowView';
+import { flowLocalizationRegistry } from './flow-localization';
+
+const flow = { id: 'a', version: 1 } as unknown as AdaptyFlow;
+
+let tree: ReactTestRenderer | undefined;
+
+const render = async (element: React.ReactElement) => {
+  await act(async () => {
+    if (tree) tree.update(element);
+    else tree = renderer.create(element);
+  });
+};
+
+const host = () => tree!.root.findByType('AdaptyFlowView' as never);
+
+const hostProps = () => host().props as NativeAdaptyFlowViewProps;
+
+const strategy = () =>
+  (
+    JSON.parse(hostProps().flowJson) as {
+      localization_strategy?: { custom_id?: string };
+    }
+  ).localization_strategy;
+
+const customId = () => strategy()?.custom_id;
+
+const ask = (resolverId: string): FlowDidAskLocalizationEvent => ({
+  id: 'flow_view_did_ask_localization',
+  eventId: 'event-1',
+  resolverId,
+  preferredLocales: ['pt-BR'],
+  source: { locales: ['en', 'pt'], defaultLocale: 'en' },
+});
+
+describe('AdaptyFlowView custom localization resolver', () => {
+  beforeEach(() => {
+    tree = undefined;
+  });
+
+  afterEach(async () => {
+    if (tree) await act(async () => tree!.unmount());
+  });
+
+  it('sends custom_id when a custom resolver is set', async () => {
+    await render(
+      <AdaptyFlowView
+        flow={flow}
+        params={{ localizationStrategy: { customResolver: () => 'en' } }}
+      />,
+    );
+
+    const id = customId();
+    expect(typeof id).toBe('string');
+    expect(flowLocalizationRegistry.has(id!)).toBe(true);
+  });
+
+  it('keeps custom_id, viewId and the host across re-renders with a new resolver function', async () => {
+    await render(
+      <AdaptyFlowView
+        flow={flow}
+        params={{ localizationStrategy: { customResolver: () => 'en' } }}
+      />,
+    );
+    const id = customId()!;
+    const viewId = hostProps().viewId;
+    const hostInstance = host();
+
+    await render(
+      <AdaptyFlowView
+        flow={flow}
+        params={{ localizationStrategy: { customResolver: () => 'pt' } }}
+      />,
+    );
+
+    expect(customId()).toBe(id);
+    expect(hostProps().viewId).toBe(viewId);
+    expect(host()).toBe(hostInstance);
+    await expect(flowLocalizationRegistry.resolve(ask(id))).resolves.toBe('pt');
+  });
+
+  it('unregisters on unmount', async () => {
+    await render(
+      <AdaptyFlowView
+        flow={flow}
+        params={{ localizationStrategy: { customResolver: () => 'en' } }}
+      />,
+    );
+    const id = customId()!;
+
+    await act(async () => tree!.unmount());
+    tree = undefined;
+
+    expect(flowLocalizationRegistry.has(id)).toBe(false);
+  });
+
+  it('sends no custom_id without a custom resolver', async () => {
+    await render(<AdaptyFlowView flow={flow} />);
+
+    expect(customId()).toBeUndefined();
+  });
+
+  it('stays registered under StrictMode', async () => {
+    await render(
+      <React.StrictMode>
+        <AdaptyFlowView
+          flow={flow}
+          params={{ localizationStrategy: { customResolver: () => 'en' } }}
+        />
+      </React.StrictMode>,
+    );
+
+    const id = customId();
+    expect(typeof id).toBe('string');
+    expect(flowLocalizationRegistry.has(id!)).toBe(true);
+  });
+});

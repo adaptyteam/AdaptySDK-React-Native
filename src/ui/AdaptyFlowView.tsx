@@ -20,6 +20,7 @@ import { DEFAULT_PARAMS } from './flow-view-controller';
 import { AdaptyFlowViewMock } from './AdaptyFlowView.mock';
 import { AdaptyFlowViewHost } from './native-components';
 import { sendAppMessageRequest } from './send-app-message';
+import { useFlowLocalizationResolverId } from './use-flow-localization-resolver';
 
 /**
  * Full default params for the embedded component: the shared
@@ -150,6 +151,11 @@ const AdaptyFlowViewComponent = (
   // Value-stable key: avoids re-encoding when params is an inline object (wrong usage).
   const paramsKey = JSON.stringify(params ?? {});
 
+  // Stable while a resolver is set, so a new resolver function keeps the view
+  const resolverId = useFlowLocalizationResolverId(
+    params?.localizationStrategy?.customResolver,
+  );
+
   const flowJson = useMemo(() => {
     const encodedFlow = coderFactory.createFlowCoder().encode(flow);
     const paramsWithDefaults = {
@@ -158,10 +164,10 @@ const AdaptyFlowViewComponent = (
     };
     const encodedParams = coderFactory
       .createUiCreateFlowViewParamsCoder()
-      .encode(paramsWithDefaults);
+      .encode(paramsWithDefaults, { customLocalizationResolverId: resolverId });
     return JSON.stringify({ flow: encodedFlow, ...encodedParams });
-    // params is tracked by value via paramsKey
-  }, [flow, paramsKey]);
+    // params is tracked by value via paramsKey (functions are dropped)
+  }, [flow, paramsKey, resolverId]);
 
   // A new configuration gets a new id: native viewId and host key. Updated
   // during render (not via a ref), so an uncommitted render can't shift seq
@@ -247,13 +253,12 @@ const AdaptyFlowViewComponent = (
  *
  * To learn which localization the view was actually rendered with, read
  * `view.locale` in `onAppeared`. It is the localization the view was actually
- * built with, which may differ from the one requested through `params.locale`
- * if it is not available in the flow:
+ * built with, chosen from `params.preferredLocales`:
  *
  * ```tsx
  * <AdaptyFlowView
  *   flow={flow}
- *   params={{ locale: 'es' }}
+ *   params={{ preferredLocales: ['es'] }}
  *   onAppeared={view => setUiLocale(view.locale)}
  * />
  * ```

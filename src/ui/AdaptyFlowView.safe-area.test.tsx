@@ -34,6 +34,7 @@ describe('AdaptyFlowView safe-area paddings', () => {
 
     expect(mockEncodeParams).toHaveBeenCalledWith(
       expect.objectContaining({ android: { enableSafeArea: false } }),
+      expect.anything(),
     );
   });
 
@@ -49,6 +50,7 @@ describe('AdaptyFlowView safe-area paddings', () => {
 
     expect(mockEncodeParams).toHaveBeenCalledWith(
       expect.objectContaining({ android: { enableSafeArea: true } }),
+      expect.anything(),
     );
   });
 });
