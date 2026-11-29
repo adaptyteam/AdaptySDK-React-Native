@@ -17,6 +17,7 @@ import { MethodName } from '@/types/bridge';
 import { $bridge } from '@/bridge';
 import { AdaptyType } from '@/coders/parse';
 import { Req } from '@/types/schema';
+import { flowLocalizationRegistry } from './flow-localization';
 
 export const DEFAULT_PARAMS: CreateFlowViewParamsInput = {
   prefetchProducts: true,
@@ -58,20 +59,36 @@ export class FlowViewController {
       ...params,
     };
 
-    const data: Req['AdaptyUICreateFlowView.Request'] = {
-      method: methodKey,
-      flow: flowCoder.encode(flow),
-      ...paramsCoder.encode(paramsWithDefaults),
-    };
-    const body = JSON.stringify(data);
+    // Native asks the resolver only while the view is being created
+    const customResolver =
+      paramsWithDefaults.localizationStrategy?.customResolver;
+    const customLocalizationResolverId = customResolver
+      ? flowLocalizationRegistry.register(customResolver)
+      : undefined;
 
-    const result = await view.handle<AdaptyUiView>(
-      methodKey,
-      body,
-      'AdaptyUiView',
-      ctx,
-      log,
-    );
+    let result: AdaptyUiView;
+    try {
+      const data: Req['AdaptyUICreateFlowView.Request'] = {
+        method: methodKey,
+        flow: flowCoder.encode(flow),
+        ...paramsCoder.encode(paramsWithDefaults, {
+          customLocalizationResolverId,
+        }),
+      };
+      const body = JSON.stringify(data);
+
+      result = await view.handle<AdaptyUiView>(
+        methodKey,
+        body,
+        'AdaptyUiView',
+        ctx,
+        log,
+      );
+    } finally {
+      if (customLocalizationResolverId) {
+        flowLocalizationRegistry.unregister(customLocalizationResolverId);
+      }
+    }
 
     view.id = result.id;
     view.locale = result.locale;
@@ -89,7 +106,8 @@ export class FlowViewController {
    * The localization the view was actually built with.
    *
    * @remarks
-   * May differ from the requested localization if it is not available in the flow.
+   * Chosen from {@link CreateFlowViewParamsInput.preferredLocales} by
+   * {@link CreateFlowViewParamsInput.localizationStrategy}.
    */
   public locale?: string;
 

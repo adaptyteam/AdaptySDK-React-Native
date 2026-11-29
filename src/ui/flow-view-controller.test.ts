@@ -1,6 +1,9 @@
 import { FlowViewController } from './flow-view-controller';
 import type { AdaptyFlow } from '@/types';
 import { $bridge } from '@/bridge';
+import { flowLocalizationRegistry } from './flow-localization';
+
+const mockParamsEncode = jest.fn();
 
 jest.mock('@/bridge', () => {
   const actual = jest.requireActual('@/bridge');
@@ -21,7 +24,7 @@ jest.mock('@/coders/factory', () => {
         encode: jest.fn().mockReturnValue({ encoded: true }),
       })),
       createUiCreateFlowViewParamsCoder: jest.fn(() => ({
-        encode: jest.fn().mockReturnValue({}),
+        encode: mockParamsEncode,
       })),
       createUiDialogConfigCoder: jest.fn(() => ({
         encode: jest.fn().mockReturnValue({ cfg: true }),
@@ -58,6 +61,7 @@ describe('FlowViewController', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockParamsEncode.mockReset().mockReturnValue({});
   });
 
   describe('create', () => {
@@ -97,6 +101,85 @@ describe('FlowViewController', () => {
       await expect(FlowViewController.create(flow, {} as any)).rejects.toThrow(
         'boom',
       );
+    });
+  });
+
+  describe('create with a custom localization resolver', () => {
+    const customResolver = jest.fn(() => 'en');
+    const params = { localizationStrategy: { customResolver } };
+
+    const resolverIdOf = (): string => {
+      const options = mockParamsEncode.mock.calls[0]?.[1] as {
+        customLocalizationResolverId?: string;
+      };
+      return options.customLocalizationResolverId as string;
+    };
+
+    it('registers the custom resolver for the duration of the create request', async () => {
+      let registeredDuringRequest = false;
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockImplementation(
+        async () => {
+          registeredDuringRequest = flowLocalizationRegistry.has(
+            resolverIdOf(),
+          );
+          return { id: 'uuid-1' };
+        },
+      );
+
+      await FlowViewController.create(flow, params);
+
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: expect.any(String),
+      });
+      expect(registeredDuringRequest).toBe(true);
+      expect(flowLocalizationRegistry.has(resolverIdOf())).toBe(false);
+    });
+
+    it('unregisters the resolver when the request rejects', async () => {
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockRejectedValue(
+        new Error('boom'),
+      );
+
+      await expect(FlowViewController.create(flow, params)).rejects.toThrow(
+        'boom',
+      );
+
+      expect(flowLocalizationRegistry.has(resolverIdOf())).toBe(false);
+    });
+
+    it('unregisters the resolver when encode throws', async () => {
+      let resolverId: string | undefined;
+      mockParamsEncode.mockImplementation(
+        (
+          _params: unknown,
+          options: { customLocalizationResolverId?: string },
+        ) => {
+          resolverId = options.customLocalizationResolverId;
+          throw new Error('encode failed');
+        },
+      );
+
+      await expect(FlowViewController.create(flow, params)).rejects.toThrow(
+        'encode failed',
+      );
+
+      expect(resolverId).toEqual(expect.any(String));
+      expect(flowLocalizationRegistry.has(resolverId as string)).toBe(false);
+      expect($bridge.request).not.toHaveBeenCalled();
+    });
+
+    it('passes no resolver id without a custom resolver', async () => {
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockResolvedValue({
+        id: 'uuid-1',
+      });
+
+      await FlowViewController.create(flow, {
+        localizationStrategy: { resolver: 'legacy' },
+      });
+
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: undefined,
+      });
     });
   });
 
