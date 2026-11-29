@@ -100,6 +100,21 @@ describe('Adapty - Flow Localization Event', () => {
     ]);
   });
 
+  it('answers without result once the resolver is unregistered', async () => {
+    const resolver = jest.fn(() => 'pt');
+    // As after create settles or the view unmounts
+    flowLocalizationRegistry.register(resolver, 'res-1');
+    flowLocalizationRegistry.unregister('res-1');
+
+    emitAsk();
+    await flush();
+
+    expect(resolver).not.toHaveBeenCalled();
+    expect(answers()).toStrictEqual([
+      { method: 'flow_view_did_answer_localization', event_id: 'evt-1' },
+    ]);
+  });
+
   it('answers without result when the resolver throws', async () => {
     flowLocalizationRegistry.register(() => {
       throw new Error('boom');

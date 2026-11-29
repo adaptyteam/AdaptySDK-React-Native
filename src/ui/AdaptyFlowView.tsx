@@ -251,9 +251,11 @@ const AdaptyFlowViewComponent = (
  * ) : null;
  * ```
  *
- * To learn which localization the view was actually rendered with, read
- * `view.locale` in `onAppeared`. It is the localization the view was actually
- * built with, chosen from `params.preferredLocales`:
+ * To learn which localization the view was built with, read `view.locale` in
+ * `onAppeared`. It is chosen by `params.localizationStrategy` (its
+ * `customResolver` first, if set) from the flow's localizations for
+ * `params.preferredLocales`; the flow's default localization when nothing
+ * matches or `preferredLocales` is empty. May be absent:
  *
  * ```tsx
  * <AdaptyFlowView
@@ -267,6 +269,11 @@ const AdaptyFlowViewComponent = (
  *
  * A change of `flow` or `params` (compared by encoded value) is a new view
  * configuration: the native view is remounted with a new view id.
+ * `localizationStrategy.customResolver` is compared by presence only: swapping
+ * the function does not recreate the view (the latest committed one is asked
+ * when the native view is created); adding or removing it does. Inside a hidden
+ * `<Activity>` the resolver is not registered, so the native default choice
+ * applies.
  *
  * @see {@link AdaptyFlowViewProps} for available props
  * @public

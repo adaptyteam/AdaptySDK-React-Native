@@ -43,6 +43,8 @@ export class FlowLocalizationResponder {
     const ctx = new LogContext();
     const log = ctx.event({ methodName: FLOW_ASK_LOCALIZATION_EVENT_ID });
 
+    log.start(() => ({ json }));
+
     let event: FlowDidAskLocalizationEvent | null;
     try {
       event = parseFlowLocalizationEvent(json);
@@ -55,7 +57,6 @@ export class FlowLocalizationResponder {
       return;
     }
     const ask = event;
-    log.start(() => ({ eventId: ask.eventId, resolverId: ask.resolverId }));
 
     let result: string | undefined;
     try {

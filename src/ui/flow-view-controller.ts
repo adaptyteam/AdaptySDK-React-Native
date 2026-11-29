@@ -62,9 +62,10 @@ export class FlowViewController {
     // Native asks the resolver only while the view is being created
     const customResolver =
       paramsWithDefaults.localizationStrategy?.customResolver;
-    const customLocalizationResolverId = customResolver
-      ? flowLocalizationRegistry.register(customResolver)
-      : undefined;
+    const customLocalizationResolverId =
+      typeof customResolver === 'function'
+        ? flowLocalizationRegistry.register(customResolver)
+        : undefined;
 
     let result: AdaptyUiView;
     try {
@@ -103,11 +104,14 @@ export class FlowViewController {
   private viewEmitter: FlowViewEmitter | null = null;
 
   /**
-   * The localization the view was actually built with.
+   * The localization the view was built with.
    *
    * @remarks
-   * Chosen from {@link CreateFlowViewParamsInput.preferredLocales} by
-   * {@link CreateFlowViewParamsInput.localizationStrategy}.
+   * Chosen by {@link CreateFlowViewParamsInput.localizationStrategy} (its
+   * `customResolver` first, if set) from the flow's localizations for
+   * {@link CreateFlowViewParamsInput.preferredLocales}; the flow's default
+   * localization when nothing matches or `preferredLocales` is empty.
+   * May be absent.
    */
   public locale?: string;
 

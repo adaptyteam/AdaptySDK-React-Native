@@ -37,5 +37,5 @@ export function useFlowLocalizationResolverId(
     return () => flowLocalizationRegistry.unregister(id);
   }, [id]);
 
-  return customResolver ? id : undefined;
+  return typeof customResolver === 'function' ? id : undefined;
 }
