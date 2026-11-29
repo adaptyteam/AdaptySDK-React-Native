@@ -241,6 +241,7 @@ export class MockRequestHandler<Method extends string, Params extends string> {
           result = 'primary';
           break;
         case 'flow_view_did_answer_permission':
+        case 'flow_view_did_answer_localization':
           result = undefined; // void
           break;
 
