@@ -17,6 +17,12 @@ import type {
   AdaptySubscriptionPricingTerms,
 } from '@/types';
 import { SubscriptionBillingPlan } from '@/types';
+import type {
+  FlowCustomLocalizationResolver,
+  FlowLocalizationResolver,
+  FlowLocalizationSource,
+  FlowLocalizationStrategy,
+} from '@/index';
 
 describe('public type exports', () => {
   it('exposes AdaptyExternalAttributionProvider, including unlisted providers', () => {
@@ -104,6 +110,24 @@ describe('public type exports', () => {
     expect([known, opaque]).toStrictEqual([
       'price_increase_consent',
       'storekit_-42',
+    ]);
+  });
+
+  it('exposes the flow localization types', () => {
+    const strategy: FlowLocalizationStrategy = {
+      resolver: 'system',
+      customResolver: (preferred, source) =>
+        source.defaultLocale ?? preferred[0],
+    };
+    const resolver: FlowLocalizationResolver = 'legacy';
+    const source: FlowLocalizationSource = { locales: [] };
+    const noAnswer: FlowCustomLocalizationResolver = () => null;
+
+    expect(strategy.resolver).toBe('system');
+    expect([resolver, source.locales, noAnswer([], source)]).toStrictEqual([
+      'legacy',
+      [],
+      null,
     ]);
   });
 });
