@@ -107,11 +107,12 @@ export class FlowViewController {
    * The localization the view was built with.
    *
    * @remarks
-   * Chosen by {@link CreateFlowViewParamsInput.localizationStrategy} (its
-   * `customResolver` first, if set) from the flow's localizations for
-   * {@link CreateFlowViewParamsInput.preferredLocales}; the flow's default
-   * localization when nothing matches or `preferredLocales` is empty.
-   * May be absent.
+   * Chosen by {@link CreateFlowViewParamsInput.localizationStrategy} from the
+   * flow's localizations for {@link CreateFlowViewParamsInput.preferredLocales}.
+   * The built-in resolver falls back to the flow's default localization when
+   * nothing matches or the list is empty; a `customResolver`, if set, is asked
+   * first (also with an empty list) and may choose any of the flow's
+   * localizations. May be absent.
    */
   public locale?: string;
 

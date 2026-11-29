@@ -139,6 +139,26 @@ describe('AdaptyFlowView custom localization resolver', () => {
     expect(customId()).toBeUndefined();
   });
 
+  it('stays registered while hidden by <Activity>', async () => {
+    const element = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <AdaptyFlowView
+          flow={flow}
+          params={{ localizationStrategy: { customResolver: () => 'pt' } }}
+        />
+      </React.Activity>
+    );
+    await render(element('visible'));
+    const id = customId()!;
+    const hostInstance = host();
+
+    await render(element('hidden'));
+
+    expect(host()).toBe(hostInstance);
+    expect(flowLocalizationRegistry.has(id)).toBe(true);
+    await expect(flowLocalizationRegistry.resolve(ask(id))).resolves.toBe('pt');
+  });
+
   it('stays registered under StrictMode', async () => {
     await render(
       <React.StrictMode>

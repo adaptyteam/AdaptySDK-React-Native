@@ -8,6 +8,7 @@
 
 import { Adapty } from '@/adapty-handler';
 import { resetBridge } from '@/bridge';
+import { createFlowView } from '@/ui/create-flow-view';
 import { flowLocalizationRegistry } from '@/ui/flow-localization';
 import type { components } from '@/types/api';
 import {
@@ -19,13 +20,17 @@ import {
 } from '../shared/native-module-mock.utils';
 import {
   ACTIVATE_RESPONSE_SUCCESS,
+  ADAPTY_UI_CREATE_FLOW_VIEW_RESPONSE,
   EVENT_FLOW_VIEW_DID_ASK_LOCALIZATION,
   FLOW_VIEW_DID_ANSWER_LOCALIZATION_REQUEST,
   FLOW_VIEW_DID_ANSWER_LOCALIZATION_RESPONSE_SUCCESS,
+  GET_FLOW_RESPONSE,
 } from '../shared/bridge-samples';
 
 type AnswerRequest =
   components['requests']['FlowViewDidAnswerLocalization.Request'];
+type CreateFlowViewRequest =
+  components['requests']['AdaptyUICreateFlowView.Request'];
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -59,6 +64,8 @@ describe('Adapty - Flow Localization Event', () => {
   beforeEach(async () => {
     nativeMock = createNativeModuleMock({
       activate: ACTIVATE_RESPONSE_SUCCESS,
+      get_flow: GET_FLOW_RESPONSE,
+      adapty_ui_create_flow_view: ADAPTY_UI_CREATE_FLOW_VIEW_RESPONSE,
       flow_view_did_answer_localization:
         FLOW_VIEW_DID_ANSWER_LOCALIZATION_RESPONSE_SUCCESS,
     });
@@ -89,6 +96,36 @@ describe('Adapty - Flow Localization Event', () => {
     expect(answers()).toStrictEqual([
       FLOW_VIEW_DID_ANSWER_LOCALIZATION_REQUEST,
     ]);
+  });
+
+  it('answers an ask sent while createFlowView is in flight', async () => {
+    const flow = await adapty.getFlow('test_placement');
+    const respond = nativeMock.handler.getMockImplementation()!;
+    let customId: string | undefined;
+    // Native asks before it answers the create request
+    nativeMock.handler.mockImplementation(async (method, params) => {
+      if (method === 'adapty_ui_create_flow_view') {
+        const request = JSON.parse(params.args) as CreateFlowViewRequest;
+        customId = request.localization_strategy.custom_id;
+        emitAsk({ event_id: 'evt-1', resolver_id: customId });
+        await flush();
+      }
+      return respond(method, params);
+    });
+
+    await createFlowView(flow, {
+      localizationStrategy: { customResolver: () => 'pt' },
+    });
+
+    expect(typeof customId).toBe('string');
+    expect(answers()).toStrictEqual([
+      {
+        method: 'flow_view_did_answer_localization',
+        event_id: 'evt-1',
+        result: 'pt',
+      },
+    ]);
+    expect(flowLocalizationRegistry.has(customId!)).toBe(false);
   });
 
   it('answers without result for an unknown resolver', async () => {
