@@ -1,0 +1,495 @@
+name: Newest RN Compatibility
+
+# Does this checkout of the SDK still build in a brand-new app from the newest RN template, set
+# up in each iOS install mode (CocoaPods + SPM, CocoaPods only, pure SPM) and on Android? The
+# example apps are pinned and hand-made, so they cannot see a template change coming. Each mode
+# also builds a control app without Adapty: a failing control means RN / toolchain is broken,
+# not the SDK. All patching and checks live in scripts/rn-template-canary/cli.cjs (runnable
+# locally); this file only drives it. Cron runs on `master`; `workflow_dispatch` is offered only
+# once this file is on `master` (`gh workflow run newest-rn-compat.yml --ref <branch>`).
+# Deliberately cold: no caches anywhere.
+
+on:
+  schedule:
+    - cron: '39 3 * * 1'   # weekly Mon 03:39 UTC
+  workflow_dispatch:
+    inputs:
+      rn-version:
+        description: 'React Native version to scaffold (default: newest of latest / next)'
+        type: string
+        required: false
+  # Any base branch: the canary's own PRs usually target release/*.
+  pull_request:
+    paths:
+      - 'scripts/rn-template-canary/**'
+      - 'scripts/__tests__/rn-template-canary*.test.js'
+      - 'scripts/__tests__/fixtures/rn-template-canary/**'
+      - '.github/workflows/newest-rn-compat.yml'
+
+concurrency:
+  group: newest-rn-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # -eo pipefail
+
+jobs:
+  resolve:
+    runs-on: ubuntu-26.04
+    name: Resolve versions
+    timeout-minutes: 10
+    outputs:
+      rn-version: ${{ steps.rn.outputs.version }}
+      cli-version: ${{ steps.cli.outputs.version }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    # Every trigger builds the newest RN (max of next/latest); a dispatch input overrides it.
+    - name: Resolve RN version
+      id: rn
+      env:
+        RN_OVERRIDE: ${{ inputs.rn-version }}
+      run: |
+        args=()
+        if [ -n "$RN_OVERRIDE" ]; then args+=(--override "$RN_OVERRIDE"); fi
+        version=$(node scripts/rn-template-canary/cli.cjs resolve-version "${args[@]}")
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "React Native $version"
+
+    # Pinned once, so every build job runs `init` with the same CLI.
+    - name: Resolve RN CLI version
+      id: cli
+      run: |
+        version=$(npm view @react-native-community/cli@latest version)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "@react-native-community/cli $version"
+
+  pack:
+    runs-on: ubuntu-26.04
+    name: Pack SDK
+    timeout-minutes: 20
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    - name: Install dependencies
+      run: yarn install --frozen-lockfile
+
+    - name: Generate src/version.ts
+      run: yarn update-versions
+
+    - name: Build SDK
+      run: yarn build
+
+    # One tarball for every build job, so they all test the same bytes.
+    - name: Pack SDK
+      run: npm pack --ignore-scripts
+
+    - name: Upload SDK tarball
+      uses: actions/upload-artifact@v7
+      with:
+        name: sdk-tarball
+        path: react-native-adapty-*.tgz
+        if-no-files-found: error
+        retention-days: 7
+
+  # Step ids are the report's stages (report.cjs STAGES); the summary looks jobs up by `name`.
+  ios:
+    # xcode-27: standard (free) arm64 image with Xcode 27.x. The pods-spm and spm pairs also run on
+    # macos-26 (Xcode 26.x), still what most users build with. xcode-27 takes the newest stable
+    # Xcode; the xcode-26 jobs are pinned to 26.x so an image update cannot move them to 27.
+    # Debug jobs build for the simulator: pods-spm adapty only (no control), spm as a pair.
+    runs-on: ${{ matrix.xcode == '26' && 'macos-26' || 'xcode-27' }}
+    name: ios (${{ matrix.mode }}, ${{ matrix.variant }}${{ matrix.xcode == '26' && ', xcode-26' || '' }}${{ matrix.config == 'debug' && ', debug' || '' }})
+    needs: [resolve, pack]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Explicit list: the order is deliberate, it keeps each mode's jobs together in the job list.
+        # `label`: the summary row (report --label) and artifact suffix; none for the base jobs
+        include:
+          - { mode: pods-spm, variant: adapty, xcode: '27', config: release }
+          - { mode: pods-spm, variant: control, xcode: '27', config: release }
+          - { mode: pods-spm, variant: adapty, xcode: '26', config: release, label: xcode-26 }
+          - { mode: pods-spm, variant: control, xcode: '26', config: release, label: xcode-26 }
+          - { mode: pods-spm, variant: adapty, xcode: '27', config: debug, label: debug }
+          - { mode: pods-spm, variant: adapty, xcode: '26', config: debug, label: xcode-26-debug }
+          - { mode: pods, variant: adapty, xcode: '27', config: release }
+          - { mode: pods, variant: control, xcode: '27', config: release }
+          - { mode: spm, variant: adapty, xcode: '27', config: release }
+          - { mode: spm, variant: control, xcode: '27', config: release }
+          - { mode: spm, variant: adapty, xcode: '26', config: release, label: xcode-26 }
+          - { mode: spm, variant: control, xcode: '26', config: release, label: xcode-26 }
+          - { mode: spm, variant: adapty, xcode: '27', config: debug, label: debug }
+          - { mode: spm, variant: control, xcode: '27', config: debug, label: debug }
+    env:
+      RN_VERSION: ${{ needs.resolve.outputs.rn-version }}
+      CLI_VERSION: ${{ needs.resolve.outputs.cli-version }}
+      # CocoaPods refuses to run without a UTF-8 locale
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    # Outside the repo, so module resolution never walks up into its node_modules.
+    - name: Set paths
+      run: |
+        echo "APP_DIR=$RUNNER_TEMP/CanaryApp" >> "$GITHUB_ENV"
+        echo "STATE_DIR=$RUNNER_TEMP/canary-state" >> "$GITHUB_ENV"
+        mkdir -p "$RUNNER_TEMP/canary-state"
+
+    - name: Setup Node.js
+      id: setup-node
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    - name: Select Xcode
+      id: setup-xcode
+      uses: maxim-lobanov/setup-xcode@v1.7.0
+      with:
+        xcode-version: ${{ matrix.xcode == '26' && '26' || 'latest-stable' }}
+
+    # A failed download skips the rest; the report folds it into the `setup` stage.
+    - name: Download SDK tarball
+      id: download-sdk
+      if: matrix.variant == 'adapty'
+      uses: actions/download-artifact@v8
+      with:
+        name: sdk-tarball
+        path: ${{ runner.temp }}/sdk
+
+    - name: Locate SDK tarball, record versions
+      id: setup
+      env:
+        VARIANT: ${{ matrix.variant }}
+      run: |
+        echo "node=$(node --version)" >> "$STATE_DIR/versions.txt" || true
+        echo "xcode=$(xcodebuild -version | paste -sd ' ' -)" >> "$STATE_DIR/versions.txt" || true
+        cocoapods=$(pod --version 2>/dev/null) || true
+        if [ -n "$cocoapods" ]; then echo "cocoapods=$cocoapods" >> "$STATE_DIR/versions.txt"; fi
+        if [ "$VARIANT" = adapty ]; then
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP"/sdk/react-native-adapty-*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "Expected one SDK tarball in $RUNNER_TEMP/sdk, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          echo "SDK_TGZ=${tarballs[0]}" >> "$GITHUB_ENV"
+        fi
+
+    - name: Scaffold app
+      id: scaffold
+      working-directory: ${{ runner.temp }}
+      run: |
+        npx --yes @react-native-community/cli@"$CLI_VERSION" init CanaryApp \
+          --version "$RN_VERSION" \
+          --directory "$APP_DIR" \
+          --pm npm \
+          --install-pods false \
+          --skip-git-init
+
+    - name: Install SDK
+      id: install
+      if: matrix.variant == 'adapty'
+      run: |
+        node scripts/rn-template-canary/cli.cjs install-sdk "$APP_DIR" \
+          --sdk "$SDK_TGZ" --rn-version "$RN_VERSION" --state-dir "$STATE_DIR"
+
+    # Exit 3 = TEMPLATE DRIFT: the template changed under the canary's patches.
+    - name: Prepare app
+      id: prepare
+      env:
+        MODE: ${{ matrix.mode }}
+      run: |
+        node scripts/rn-template-canary/cli.cjs prepare "$APP_DIR" --mode "$MODE" \
+          ${{ matrix.variant == 'control' && '--control' || '' }} --state-dir "$STATE_DIR"
+
+    - name: Type-check app
+      id: typecheck
+      run: |
+        cd "$APP_DIR"
+        npx tsc --noEmit
+
+    - name: Install native dependencies
+      id: native-deps
+      env:
+        MODE: ${{ matrix.mode }}
+      run: |
+        cd "$APP_DIR/ios"
+        if [ "$MODE" = spm ]; then
+          npx react-native spm add --deintegrate --yes
+        else
+          pod install
+        fi
+
+    # Release is what surfaces link errors; device SDK, unsigned. Debug: simulator SDK.
+    - name: Build app (${{ matrix.config == 'debug' && 'Debug, simulator' || 'Release, device' }}, unsigned)
+      id: build
+      env:
+        MODE: ${{ matrix.mode }}
+        CONFIG: ${{ matrix.config }}
+      run: |
+        cd "$APP_DIR"
+        if [ "$MODE" = spm ]; then
+          container=(-project ios/CanaryApp.xcodeproj)
+        else
+          container=(-workspace ios/CanaryApp.xcworkspace)
+        fi
+        if [ "$CONFIG" = debug ]; then
+          target=(-configuration Debug -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" ONLY_ACTIVE_ARCH=YES)
+        else
+          target=(-configuration Release -sdk iphoneos -destination "generic/platform=iOS")
+        fi
+        xcodebuild "${container[@]}" \
+          -scheme CanaryApp \
+          "${target[@]}" \
+          -derivedDataPath "$RUNNER_TEMP/DD" \
+          -skipPackagePluginValidation \
+          CODE_SIGNING_ALLOWED=NO \
+          CODE_SIGNING_REQUIRED=NO \
+          build
+
+    - name: Verify Adapty is linked
+      id: verify
+      if: matrix.variant == 'adapty'
+      env:
+        MODE: ${{ matrix.mode }}
+        PRODUCTS: ${{ matrix.config == 'debug' && 'Debug-iphonesimulator' || 'Release-iphoneos' }}
+      run: |
+        node scripts/rn-template-canary/cli.cjs verify-ios "$APP_DIR" --mode "$MODE" \
+          --products "$RUNNER_TEMP/DD/Build/Products/$PRODUCTS" --app-name CanaryApp
+
+    # The label gives the Xcode 26 pair and the debug jobs their own summary rows.
+    - name: Write report
+      if: always()
+      env:
+        STEPS_JSON: ${{ toJSON(steps) }}
+        MODE: ${{ matrix.mode }}
+        VARIANT: ${{ matrix.variant }}
+      run: |
+        node scripts/rn-template-canary/cli.cjs report --out "$RUNNER_TEMP/report.json" \
+          --platform ios --mode "$MODE" --variant "$VARIANT" \
+          ${{ matrix.label && format('--label {0}', matrix.label) || '' }} --state-dir "$STATE_DIR"
+
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: canary-report-ios-${{ matrix.mode }}-${{ matrix.variant }}${{ matrix.label && format('-{0}', matrix.label) || '' }}-attempt-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/report.json
+        retention-days: 14
+
+  android:
+    runs-on: ${{ matrix.runner }}
+    name: android (${{ matrix.variant }}, ${{ matrix.tag || matrix.label }})
+    needs: [resolve, pack]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Explicit list: the order is deliberate. macOS debug is adapty only (no control build).
+        # `label`: the summary row (report --label) and artifact suffix; `tag`: job name suffix if not the label
+        include:
+          - { variant: adapty, config: release, label: release, runner: ubuntu-26.04 }
+          - { variant: control, config: release, label: release, runner: ubuntu-26.04 }
+          - { variant: adapty, config: debug, label: debug, runner: ubuntu-26.04 }
+          - { variant: control, config: debug, label: debug, runner: ubuntu-26.04 }
+          - { variant: adapty, config: debug, label: debug-macos, tag: 'debug, macos', runner: macos-26 }
+    env:
+      RN_VERSION: ${{ needs.resolve.outputs.rn-version }}
+      CLI_VERSION: ${{ needs.resolve.outputs.cli-version }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Set paths
+      run: |
+        echo "APP_DIR=$RUNNER_TEMP/CanaryApp" >> "$GITHUB_ENV"
+        echo "STATE_DIR=$RUNNER_TEMP/canary-state" >> "$GITHUB_ENV"
+        mkdir -p "$RUNNER_TEMP/canary-state"
+
+    - name: Setup Node.js
+      id: setup-node
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    - name: Setup Java
+      id: setup-java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+
+    - name: Download SDK tarball
+      id: download-sdk
+      if: matrix.variant == 'adapty'
+      uses: actions/download-artifact@v8
+      with:
+        name: sdk-tarball
+        path: ${{ runner.temp }}/sdk
+
+    - name: Locate SDK tarball, record versions
+      id: setup
+      env:
+        VARIANT: ${{ matrix.variant }}
+      run: |
+        echo "node=$(node --version)" >> "$STATE_DIR/versions.txt" || true
+        if [ "$VARIANT" = adapty ]; then
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP"/sdk/react-native-adapty-*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "Expected one SDK tarball in $RUNNER_TEMP/sdk, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          echo "SDK_TGZ=${tarballs[0]}" >> "$GITHUB_ENV"
+        fi
+
+    - name: Scaffold app
+      id: scaffold
+      working-directory: ${{ runner.temp }}
+      run: |
+        npx --yes @react-native-community/cli@"$CLI_VERSION" init CanaryApp \
+          --version "$RN_VERSION" \
+          --directory "$APP_DIR" \
+          --pm npm \
+          --install-pods false \
+          --skip-git-init
+
+    # Read from the wrapper, not `gradle --version`: no extra Gradle run.
+    - name: Record Gradle version
+      run: |
+        url=$(grep '^distributionUrl=' "$APP_DIR/android/gradle/wrapper/gradle-wrapper.properties") || true
+        gradle=$(printf '%s' "$url" | sed -nE 's/.*gradle-([^/]+)-(bin|all)\.zip$/\1/p') || true
+        if [ -n "$gradle" ]; then echo "gradle=$gradle" >> "$STATE_DIR/versions.txt"; fi
+
+    - name: Install SDK
+      id: install
+      if: matrix.variant == 'adapty'
+      run: |
+        node scripts/rn-template-canary/cli.cjs install-sdk "$APP_DIR" \
+          --sdk "$SDK_TGZ" --rn-version "$RN_VERSION" --state-dir "$STATE_DIR"
+
+    # Turns R8 on in both variants (harmless for debug); exit 3 = TEMPLATE DRIFT.
+    - name: Prepare app
+      id: prepare
+      run: |
+        node scripts/rn-template-canary/cli.cjs prepare "$APP_DIR" --mode android \
+          ${{ matrix.variant == 'control' && '--control' || '' }} --state-dir "$STATE_DIR"
+
+    - name: Type-check app
+      id: typecheck
+      run: |
+        cd "$APP_DIR"
+        npx tsc --noEmit
+
+    - name: Build app (${{ matrix.config == 'debug' && 'Debug APK' || 'Release APK, R8' }})
+      id: build
+      env:
+        TASK: ${{ matrix.config == 'debug' && 'assembleDebug' || 'assembleRelease' }}
+      run: |
+        cd "$APP_DIR/android"
+        ./gradlew "$TASK" --no-daemon
+
+    # Release: Adapty survives R8; debug: autolinked and the APK is built.
+    - name: Verify Adapty is linked
+      id: verify
+      if: matrix.variant == 'adapty'
+      env:
+        CONFIG: ${{ matrix.config }}
+      run: node scripts/rn-template-canary/cli.cjs verify-android "$APP_DIR" --config "$CONFIG"
+
+    - name: Write report
+      if: always()
+      env:
+        STEPS_JSON: ${{ toJSON(steps) }}
+        VARIANT: ${{ matrix.variant }}
+        LABEL: ${{ matrix.label }}
+      run: |
+        node scripts/rn-template-canary/cli.cjs report --out "$RUNNER_TEMP/report.json" \
+          --platform android --mode default --variant "$VARIANT" --label "$LABEL" \
+          --state-dir "$STATE_DIR"
+
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: canary-report-android-default-${{ matrix.variant }}-${{ matrix.label }}-attempt-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/report.json
+        retention-days: 14
+
+  # The only report. Build jobs make the run red; this job only explains why.
+  summary:
+    runs-on: ubuntu-26.04
+    name: Summary
+    needs: [resolve, pack, ios, android]
+    if: always()
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    # No reports at all (e.g. `pack` failed) is a valid input: summarize reports them missing.
+    - name: Download reports
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        pattern: canary-report-*
+        path: reports
+
+    # needs.ios.result is one value for the whole matrix; per-job conclusions come from the API.
+    # Newest report per pair counts if written after the job's started_at; no start time → only this GITHUB_RUN_ATTEMPT.
+    # lastStep: the last started step, shown for a job that left no report (e.g. a timeout).
+    # --paginate with --jq prints one array per page, hence `jq -s add`.
+    - name: Fetch job conclusions
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+          --jq '[.jobs[] | {name, conclusion, run_attempt, started_at,
+            lastStep: ([.steps[]? | select(.status != "queued" and .status != "pending") | .name] | last)}]' \
+          | jq -cs 'add // []')
+        echo "JOBS_JSON=$jobs" >> "$GITHUB_ENV"
+
+    - name: Summarize
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+        RN_VERSION: ${{ needs.resolve.outputs.rn-version }}
+        CLI_VERSION: ${{ needs.resolve.outputs.cli-version }}
+      run: |
+        node scripts/rn-template-canary/cli.cjs summarize --reports-dir reports \
+          --rn-version "${RN_VERSION:-unresolved}" --cli-version "${CLI_VERSION:-unresolved}" \
+          >> "$GITHUB_STEP_SUMMARY"
