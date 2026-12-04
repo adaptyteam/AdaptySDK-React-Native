@@ -279,6 +279,11 @@ const AdaptyFlowViewComponent = (
  * />
  * ```
  *
+ * A `customResolver` is not recommended for this component: native asks it
+ * over the bridge while the view is being built, which delays the first
+ * render (about 1 ms, longer while the JS thread is busy). Prefer a built-in
+ * resolver.
+ *
  * Pass a ref to send messages to the flow script, see {@link AdaptyFlowViewRef}.
  *
  * A change of `flow` or `params` (compared by encoded value) is a new view
