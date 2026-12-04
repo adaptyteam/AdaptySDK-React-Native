@@ -11,15 +11,24 @@ import {
 import { FlowViewEmitter } from './flow-view-emitter';
 import { errNoViewReference, sendAppMessageRequest } from './send-app-message';
 import { AdaptyFlow } from '@/types';
-import { LogContext, LogScope } from '@/logger';
+import { Log, LogContext, LogScope } from '@/logger';
 import { coderFactory } from '@/coders/factory';
 import { MethodName } from '@/types/bridge';
 import { $bridge } from '@/bridge';
 import { AdaptyType } from '@/coders/parse';
 import { Req } from '@/types/schema';
 import { flowLocalizationRegistry } from './flow-localization';
+import {
+  getFlowCustomLocalizationResolver,
+  hasRemovedFlowLocale,
+  readFlowViewParams,
+} from '@adapty/core';
+import { AdaptyError } from '@/adapty-error';
 
-export const DEFAULT_PARAMS: CreateFlowViewParamsInput = {
+export const DEFAULT_PARAMS: Omit<
+  CreateFlowViewParamsInput,
+  'preferredLocales'
+> = {
   prefetchProducts: true,
   loadTimeoutMs: 5000,
   android: {
@@ -47,6 +56,19 @@ export class FlowViewController {
     const log = ctx.call({ methodName: 'createFlowView' });
     log.start(() => ({ flow, params }));
 
+    if (hasRemovedFlowLocale(params)) {
+      Log.warn(
+        'createFlowView',
+        () => '`locale` was removed, use `preferredLocales`',
+      );
+    }
+
+    // Validated before any spread: a throwing getter becomes encodingFailed
+    const checked = readFlowViewParams(params);
+    if (checked.problem !== undefined) {
+      throw AdaptyError.failedToEncode(checked.problem);
+    }
+
     const view = new FlowViewController();
 
     const flowCoder = coderFactory.createFlowCoder();
@@ -56,16 +78,16 @@ export class FlowViewController {
     // Set default values for required parameters
     const paramsWithDefaults: CreateFlowViewParamsInput = {
       ...DEFAULT_PARAMS,
-      ...params,
+      ...checked.params,
     };
 
     // Native asks the resolver only while the view is being created
-    const customResolver =
-      paramsWithDefaults.localizationStrategy?.customResolver;
-    const customLocalizationResolverId =
-      typeof customResolver === 'function'
-        ? flowLocalizationRegistry.register(customResolver)
-        : undefined;
+    const customResolver = getFlowCustomLocalizationResolver(
+      paramsWithDefaults.localizationStrategy,
+    );
+    const customLocalizationResolverId = customResolver
+      ? flowLocalizationRegistry.register(customResolver)
+      : undefined;
 
     let result: AdaptyUiView;
     try {
@@ -263,7 +285,7 @@ export class FlowViewController {
    *
    * @example
    * ```ts
-   * const view = await createFlowView(flow);
+   * const view = await createFlowView(flow, { preferredLocales: [] });
    * await view.present();
    * await view.dismiss({ destroy: false });
    * // ... later

@@ -65,7 +65,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('createFlowView', () => {
     it('should send AdaptyUICreateFlowView.Request with default parameters', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
 
       const request = extractNativeRequest<
         components['requests']['AdaptyUICreateFlowView.Request']
@@ -87,7 +87,10 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should encode customLayoutId', async () => {
-      await createFlowView(flow, { customLayoutId: 'tablet_layout' });
+      await createFlowView(flow, {
+        preferredLocales: [],
+        customLayoutId: 'tablet_layout',
+      });
 
       const request = extractNativeRequest<
         components['requests']['AdaptyUICreateFlowView.Request']
@@ -99,7 +102,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should omit custom_layout_id when customLayoutId is not provided', async () => {
-      await createFlowView(flow);
+      await createFlowView(flow, { preferredLocales: [] });
 
       const request = extractNativeRequest<
         components['requests']['AdaptyUICreateFlowView.Request']
@@ -112,6 +115,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
     it('should encode custom parameters', async () => {
       await createFlowView(flow, {
+        preferredLocales: [],
         prefetchProducts: false,
         loadTimeoutMs: 3000,
         android: { enableSafeArea: false },
@@ -128,8 +132,39 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
       expect(request.enable_safe_area_paddings).toBe(false); // caller override
     });
 
+    describe('explicit options against defaults', () => {
+      const request = () =>
+        extractNativeRequest<
+          components['requests']['AdaptyUICreateFlowView.Request']
+        >({ nativeModule: nativeMock });
+
+      it('should omit enable_safe_area_paddings for an empty android object', async () => {
+        await createFlowView(flow, { preferredLocales: [], android: {} });
+
+        expect(request()).not.toHaveProperty('enable_safe_area_paddings');
+        expect(request().preload_products).toBe(true);
+      });
+
+      it('should omit preload_products for prefetchProducts: undefined', async () => {
+        await createFlowView(flow, {
+          preferredLocales: [],
+          prefetchProducts: undefined,
+        });
+
+        expect(request()).not.toHaveProperty('preload_products');
+        expect(request().enable_safe_area_paddings).toBe(true);
+      });
+
+      it('should send the defaults when those keys are absent', async () => {
+        await createFlowView(flow, { preferredLocales: [] });
+
+        expect(request().preload_products).toBe(true);
+        expect(request().enable_safe_area_paddings).toBe(true);
+      });
+    });
+
     it('should send ui_schema back unchanged', async () => {
-      await createFlowView(flow);
+      await createFlowView(flow, { preferredLocales: [] });
 
       const request = extractNativeRequest<
         components['requests']['AdaptyUICreateFlowView.Request']
@@ -147,7 +182,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('present', () => {
     it('should send request with default full_screen presentation style', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.present();
@@ -164,7 +199,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should encode page_sheet presentation style', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.present({ iosPresentationStyle: 'page_sheet' });
@@ -181,7 +216,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('dismiss', () => {
     it('should send AdaptyUIDismissFlowView.Request', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.dismiss();
@@ -198,7 +233,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should encode destroy: false when the view is kept alive', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.dismiss({ destroy: false });
@@ -215,7 +250,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('destroy', () => {
     it('should send AdaptyUIDestroyFlowView.Request', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.destroy();
@@ -233,7 +268,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('showDialog', () => {
     it('should encode dialog configuration correctly', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       const result = await view.showDialog({
@@ -261,7 +296,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should handle dialog with only primary action', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await view.showDialog({
@@ -282,7 +317,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
   describe('sendAppMessage', () => {
     it('should encode the request and resolve to undefined', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockClear();
 
       await expect(view.sendAppMessage({ coins: 10 })).resolves.toBeUndefined();
@@ -300,7 +335,7 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
     });
 
     it('should reject when native returns an error', async () => {
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
       nativeMock.handler.mockImplementationOnce(() =>
         Promise.resolve(
           JSON.stringify(ADAPTY_UI_SEND_APP_MESSAGE_RESPONSE_ERROR),

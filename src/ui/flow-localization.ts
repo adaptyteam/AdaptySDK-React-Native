@@ -6,7 +6,7 @@ import {
   type FlowDidAskLocalizationEvent,
 } from '@adapty/core';
 import { $bridge } from '@/bridge';
-import { LogContext } from '@/logger';
+import { Log, LogContext } from '@/logger';
 import type { Req } from '@/types/schema';
 
 /**
@@ -35,11 +35,11 @@ export class FlowLocalizationResponder {
     // Raw: the generic parsers return null for this view-less event
     this._subscription = $bridge.addRawEventListener(
       FLOW_ASK_LOCALIZATION_EVENT_ID,
-      (json: string) => void this.answer(json),
+      (json: string) => this.answer(json),
     );
   }
 
-  private async answer(json: string): Promise<void> {
+  private answer(json: string): void {
     const ctx = new LogContext();
     const log = ctx.event({ methodName: FLOW_ASK_LOCALIZATION_EVENT_ID });
 
@@ -58,11 +58,20 @@ export class FlowLocalizationResponder {
     }
     const ask = event;
 
-    let result: string | undefined;
-    try {
-      result = await flowLocalizationRegistry.resolve(ask);
-    } catch (error) {
-      log.failed(() => ({ error, reason: 'resolver_failed' }));
+    const resolution = flowLocalizationRegistry.resolve(ask);
+    const result = resolution.locale;
+    if (
+      resolution.locale === undefined &&
+      resolution.reason !== 'no_answer' &&
+      resolution.reason !== 'unknown_resolver'
+    ) {
+      const { reason, error } = resolution;
+      Log.warn(
+        FLOW_ASK_LOCALIZATION_EVENT_ID,
+        () =>
+          `Custom localization resolver gave no localization (${reason}); the fallback resolver is used. It must synchronously return a localization id or undefined.`,
+        () => ({ reason, error, eventId: ask.eventId }),
+      );
     }
 
     const body: Req['FlowViewDidAnswerLocalization.Request'] = {
@@ -71,16 +80,16 @@ export class FlowLocalizationResponder {
       ...(result !== undefined && { result }),
     };
 
-    try {
-      await $bridge.request(
+    $bridge
+      .request(
         'flow_view_did_answer_localization',
         JSON.stringify(body),
         'Void',
         ctx,
+      )
+      .then(
+        () => log.success(() => ({ eventId: ask.eventId, result })),
+        (error: unknown) => log.failed(() => ({ error, eventId: ask.eventId })),
       );
-      log.success(() => ({ eventId: ask.eventId, result }));
-    } catch (error) {
-      log.failed(() => ({ error, eventId: ask.eventId }));
-    }
   }
 }

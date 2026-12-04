@@ -34,7 +34,7 @@ export default function HomeScreen({ navigation }) {
     } else {
       try {
         const flow = await adapty.getFlow(adaptyCredentials.PLACEMENT_ID);
-        const view = await createFlowView(flow);
+        const view = await createFlowView(flow, { preferredLocales: [] });
         view.setEventHandlers({
           onCloseButtonPress() {
             return true;

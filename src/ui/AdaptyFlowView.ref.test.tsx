@@ -76,7 +76,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('encodes the request with the committed view id and resolves to undefined', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
 
     await expect(
       ref.current!.sendAppMessage({ action: 'confirmed' }),
@@ -99,7 +105,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('rejects with the native error', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
 
     const nativeError = new Error('viewNotFound');
     mockRequest.mockRejectedValueOnce(nativeError);
@@ -112,11 +124,21 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
   it('keeps the handle identity across re-renders', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={() => false} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+        onAppeared={() => false}
+      />,
     );
     const handle = ref.current;
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={() => true} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+        onAppeared={() => true}
+      />,
     );
     expect(ref.current).toBe(handle);
   });
@@ -244,7 +266,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('rejects without a bridge call after unmount', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
     const handle = ref.current!;
 
     await act(async () => tree!.unmount());

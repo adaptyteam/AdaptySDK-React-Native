@@ -40,7 +40,7 @@ export default function AdaptyUIScreen({
       setError(null);
 
       // Create flow view
-      const view = await createFlowView(flow);
+      const view = await createFlowView(flow, { preferredLocales: [] });
 
       // Set up event handlers
       await view.setEventHandlers({

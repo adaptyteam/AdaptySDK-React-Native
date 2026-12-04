@@ -28,7 +28,10 @@ describe('AdaptyFlowView safe-area paddings', () => {
   it('defaults android.enableSafeArea to false when the prop is unset', () => {
     act(() => {
       renderer.create(
-        <AdaptyFlowView flow={flow} params={{ prefetchProducts: false }} />,
+        <AdaptyFlowView
+          flow={flow}
+          params={{ preferredLocales: [], prefetchProducts: false }}
+        />,
       );
     });
 
@@ -43,7 +46,7 @@ describe('AdaptyFlowView safe-area paddings', () => {
       renderer.create(
         <AdaptyFlowView
           flow={flow}
-          params={{ android: { enableSafeArea: true } }}
+          params={{ preferredLocales: [], android: { enableSafeArea: true } }}
         />,
       );
     });

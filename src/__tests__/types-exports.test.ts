@@ -18,11 +18,16 @@ import type {
 } from '@/types';
 import { SubscriptionBillingPlan } from '@/types';
 import type {
+  AdaptyFlowViewProps,
+  CreateFlowViewParamsInput,
+  createFlowView,
   FlowCustomLocalizationResolver,
   FlowLocalizationResolver,
   FlowLocalizationSource,
   FlowLocalizationStrategy,
 } from '@/index';
+
+declare const createView: typeof createFlowView;
 
 describe('public type exports', () => {
   it('exposes AdaptyExternalAttributionProvider, including unlisted providers', () => {
@@ -115,19 +120,56 @@ describe('public type exports', () => {
 
   it('exposes the flow localization types', () => {
     const strategy: FlowLocalizationStrategy = {
-      resolver: 'system',
       customResolver: (preferred, source) =>
         source.defaultLocale ?? preferred[0],
+      fallbackResolver: 'system',
     };
+    const builtIn: FlowLocalizationStrategy = 'system';
     const resolver: FlowLocalizationResolver = 'legacy';
     const source: FlowLocalizationSource = { locales: [] };
-    const noAnswer: FlowCustomLocalizationResolver = () => null;
+    const noAnswer: FlowCustomLocalizationResolver = () => undefined;
 
-    expect(strategy.resolver).toBe('system');
-    expect([resolver, source.locales, noAnswer([], source)]).toStrictEqual([
-      'legacy',
-      [],
-      null,
-    ]);
+    // @ts-expect-error the old `resolver` key was replaced by `fallbackResolver`
+    const oldShape: FlowLocalizationStrategy = { resolver: 'system' };
+    // @ts-expect-error a resolver is synchronous
+    const asyncResolver: FlowCustomLocalizationResolver = async () => 'en';
+    // @ts-expect-error `null` is not an answer, return `undefined`
+    const nullAnswer: FlowCustomLocalizationResolver = () => null;
+    void [oldShape, asyncResolver, nullAnswer];
+
+    expect(typeof strategy === 'object' && strategy.fallbackResolver).toBe(
+      'system',
+    );
+    expect([
+      builtIn,
+      resolver,
+      source.locales,
+      noAnswer([], source),
+    ]).toStrictEqual(['system', 'legacy', [], undefined]);
+  });
+
+  it('requires flow view params with preferredLocales', () => {
+    const flow = {} as AdaptyFlow;
+    // Compile-time only: never called
+    const typeChecks = () => {
+      // @ts-expect-error params are required
+      void createView(flow);
+      // @ts-expect-error preferredLocales is required
+      void createView(flow, {});
+      void createView(flow, { preferredLocales: [] });
+      void createView(flow, {
+        preferredLocales: ['en'],
+        localizationStrategy: 'system',
+      });
+      // @ts-expect-error `locale` was removed
+      void createView(flow, { preferredLocales: [], locale: 'en' });
+      // @ts-expect-error params are required on the component too
+      const props: AdaptyFlowViewProps = { flow };
+      return props;
+    };
+    const params: CreateFlowViewParamsInput = { preferredLocales: [] };
+
+    expect(typeof typeChecks).toBe('function');
+    expect(params.preferredLocales).toStrictEqual([]);
   });
 });
