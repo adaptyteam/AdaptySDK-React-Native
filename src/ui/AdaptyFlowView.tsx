@@ -60,10 +60,10 @@ export type AdaptyFlowViewProps = ViewProps & {
    *
    * @remarks
    * Compared by value (functions excluded), so an inline object literal is
-   * fine and needs no `useMemo`. Merged with defaults, then encoded and
-   * serialized into `flowJson` alongside `flow`; a change of the result
-   * (e.g. another `preferredLocales` list) remounts the native view and
-   * restarts the flow. Swapping the `customResolver` function does not.
+   * fine. Merged with defaults, then encoded and serialized into `flowJson`
+   * alongside `flow`; a change of the result (e.g. another `preferredLocales`
+   * list) remounts the native view and restarts the flow. Swapping the
+   * `customResolver` function does not.
    *
    * A malformed `preferredLocales` or `localizationStrategy` (e.g. from
    * untyped JS) throws `encodingFailed` (2009) during render.
