@@ -1,4 +1,4 @@
-import type { EmitterSubscription } from 'react-native';
+import type { EventSubscription } from 'react-native';
 import { OnboardingViewEmitter } from './onboarding-view-emitter';
 import type { OnboardingEventHandlers } from './types';
 import { $bridge } from '@/bridge';
@@ -15,7 +15,7 @@ const mockBridge = $bridge as jest.Mocked<typeof $bridge>;
 
 describe('OnboardingViewEmitter', () => {
   let emitter: OnboardingViewEmitter;
-  let mockSubscription: EmitterSubscription;
+  let mockSubscription: EventSubscription;
   let mockOnRequestClose: jest.MockedFunction<() => Promise<void>>;
 
   const TEST_VIEW_ID = 'test-view-id';
@@ -147,7 +147,7 @@ describe('OnboardingViewEmitter', () => {
       }).toThrow('No event config found for handler: invalidEvent');
     });
 
-    it('should return EmitterSubscription', () => {
+    it('should return EventSubscription', () => {
       const handler = jest.fn();
 
       const subscription = emitter.addListener(

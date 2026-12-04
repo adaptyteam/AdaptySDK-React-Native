@@ -1,4 +1,4 @@
-import { EmitterSubscription, NativeEventEmitter } from 'react-native';
+import { EventSubscription, NativeEventEmitter } from 'react-native';
 
 import { AdaptyError } from '@/adapty-error';
 import { LogContext } from '@/logger';
@@ -18,7 +18,7 @@ export class NativeRequestHandler<
   _module: Spec;
 
   _emitter: NativeEventEmitter;
-  _listeners: Set<EmitterSubscription>;
+  _listeners: Set<EventSubscription>;
 
   constructor(module: Spec | null | undefined) {
     if (!module) {
@@ -69,14 +69,14 @@ export class NativeRequestHandler<
   addRawEventListener<
     Event extends string,
     Cb extends (event: any) => void | Promise<void>,
-  >(event: Event, cb: Cb): EmitterSubscription {
+  >(event: Event, cb: Cb): EventSubscription {
     return this.track(this._emitter.addListener(event, cb));
   }
 
   addEventListener<Event extends string, CallbackData>(
     event: Event,
     cb: (this: { rawValue: any }, data: CallbackData) => void | Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     const consumeNativeCallback = (...data: string[]) => {
       const ctx = new LogContext();
 
@@ -119,7 +119,7 @@ export class NativeRequestHandler<
   }
 
   // Makes remove() idempotent and drops the subscription from _listeners
-  private track(subscription: EmitterSubscription): EmitterSubscription {
+  private track(subscription: EventSubscription): EventSubscription {
     const remove = subscription.remove.bind(subscription);
     subscription.remove = () => {
       if (!this._listeners.delete(subscription)) return;
@@ -129,7 +129,7 @@ export class NativeRequestHandler<
     return subscription;
   }
 
-  removeAllEventListeners(keep: readonly EmitterSubscription[] = []): void {
+  removeAllEventListeners(keep: readonly EventSubscription[] = []): void {
     // remove() deletes from the set, so iterate over a copy
     [...this._listeners]
       .filter(listener => !keep.includes(listener))

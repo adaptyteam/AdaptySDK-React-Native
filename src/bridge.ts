@@ -1,4 +1,4 @@
-import { EmitterSubscription, TurboModuleRegistry } from 'react-native';
+import { EventSubscription, TurboModuleRegistry } from 'react-native';
 import { NativeRequestHandler } from '@/native-request-handler';
 import { MockRequestHandler } from '@/mock';
 import type { AdaptyMockConfig } from '@/mock/types';
@@ -94,18 +94,18 @@ export const $bridge = {
   addEventListener<Event extends NativeEventId, CallbackData>(
     event: Event,
     cb: (this: { rawValue: any }, data: CallbackData) => void | Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     if (!_bridge) initBridge(false);
     return _bridge!.addEventListener(event, cb);
   },
   addRawEventListener<
     Event extends string,
     Cb extends (event: any) => void | Promise<void>,
-  >(event: Event, cb: Cb): EmitterSubscription {
+  >(event: Event, cb: Cb): EventSubscription {
     if (!_bridge) initBridge(false);
     return _bridge!.addRawEventListener(event, cb);
   },
-  removeAllEventListeners(keep?: readonly EmitterSubscription[]): void {
+  removeAllEventListeners(keep?: readonly EventSubscription[]): void {
     if (!_bridge) initBridge(false);
     return _bridge!.removeAllEventListeners(keep);
   },

@@ -1,4 +1,4 @@
-import type { EmitterSubscription } from 'react-native';
+import type { EventSubscription } from 'react-native';
 import {
   FLOW_ASK_LOCALIZATION_EVENT_ID,
   FlowLocalizationResolverRegistry,
@@ -24,9 +24,9 @@ export const flowLocalizationRegistry = new FlowLocalizationResolverRegistry();
  * @internal
  */
 export class FlowLocalizationResponder {
-  private _subscription: EmitterSubscription | null = null;
+  private _subscription: EventSubscription | null = null;
 
-  get subscription(): EmitterSubscription | null {
+  get subscription(): EventSubscription | null {
     return this._subscription;
   }
 

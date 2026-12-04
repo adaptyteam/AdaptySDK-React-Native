@@ -1,4 +1,4 @@
-import { Platform, EmitterSubscription } from 'react-native';
+import { Platform, EventSubscription } from 'react-native';
 
 import { $bridge, initBridge, isBridgeInitialized } from '@/bridge';
 import { AdaptyBridgeEventEmitter } from '@/adapty-bridge-event-emitter';
@@ -139,7 +139,7 @@ export class Adapty {
   addEventListener(
     event: Extract<GlobalEventName, 'onLatestProfileLoad'>,
     callback: (data: AdaptyProfile) => void | Promise<void>,
-  ): EmitterSubscription;
+  ): EventSubscription;
 
   /**
    * Adds an event listener for App Store promoted purchases.
@@ -160,7 +160,7 @@ export class Adapty {
   addEventListener(
     event: Extract<GlobalEventName, 'onPromotedPurchaseReceived'>,
     callback: (data: AdaptyPromotedProduct) => void | Promise<void>,
-  ): EmitterSubscription;
+  ): EventSubscription;
 
   /**
    * Adds an event listener for successful installation details retrieval.
@@ -168,7 +168,7 @@ export class Adapty {
   addEventListener(
     event: Extract<GlobalEventName, 'onInstallationDetailsSuccess'>,
     callback: (data: AdaptyInstallationDetails) => void | Promise<void>,
-  ): EmitterSubscription;
+  ): EventSubscription;
 
   /**
    * Adds an event listener for installation details retrieval failures.
@@ -176,12 +176,12 @@ export class Adapty {
   addEventListener(
     event: Extract<GlobalEventName, 'onInstallationDetailsFail'>,
     callback: (data: AdaptyError) => void | Promise<void>,
-  ): EmitterSubscription;
+  ): EventSubscription;
 
   addEventListener(
     event: GlobalEventName,
     callback: (data: any) => void | Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     const eventId = GLOBAL_EVENT_TO_NATIVE_EVENT[event];
     if (!eventId) {
       throw new Error(`Unsupported event: ${event}`);
