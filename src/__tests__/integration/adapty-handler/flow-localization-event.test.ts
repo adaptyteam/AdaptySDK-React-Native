@@ -178,16 +178,12 @@ describe('Adapty - Flow Localization Event', () => {
     expect(createRequests()).toHaveLength(0);
   });
 
-  it('warns once about the removed locale and does not map it', async () => {
+  it('does not map the removed locale', async () => {
     const flow = await adapty.getFlow('test_placement');
     nativeMock.handler.mockClear();
 
     await createFlowView(flow, { preferredLocales: [], locale: 'pt' } as never);
 
-    const removedLocaleWarns = warn.mock.calls.filter(([, message]) =>
-      String(message()).includes('`locale` was removed'),
-    );
-    expect(removedLocaleWarns).toHaveLength(1);
     const [request] = createRequests();
     expect(request).not.toHaveProperty('locale');
     expect(request!.preferred_locales).toStrictEqual([]);

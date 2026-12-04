@@ -2,7 +2,6 @@ import { FlowViewController } from './flow-view-controller';
 import type { AdaptyFlow } from '@/types';
 import { $bridge } from '@/bridge';
 import { flowLocalizationRegistry } from './flow-localization';
-import { Log } from '@/logger';
 
 const mockParamsEncode = jest.fn();
 
@@ -208,45 +207,6 @@ describe('FlowViewController', () => {
         customLocalizationResolverId: undefined,
       });
       register.mockRestore();
-    });
-  });
-
-  describe('create with the removed locale param', () => {
-    let warn: jest.SpyInstance;
-
-    beforeEach(() => {
-      warn = jest.spyOn(Log, 'warn').mockImplementation(() => undefined);
-      (jest.mocked(($bridge as any).request) as jest.Mock).mockResolvedValue({
-        id: 'uuid-1',
-      });
-    });
-
-    afterEach(() => warn.mockRestore());
-
-    const removedLocaleWarns = () =>
-      warn.mock.calls.filter(([, message]) =>
-        String(typeof message === 'function' ? message() : message).includes(
-          '`locale` was removed',
-        ),
-      );
-
-    it.each([['en'], [null]])('warns once for locale %p', async locale => {
-      await FlowViewController.create(flow, {
-        preferredLocales: [],
-        locale,
-      } as never);
-
-      expect(removedLocaleWarns()).toHaveLength(1);
-    });
-
-    it('does not warn without locale or with locale undefined', async () => {
-      await FlowViewController.create(flow, { preferredLocales: [] });
-      await FlowViewController.create(flow, {
-        preferredLocales: [],
-        locale: undefined,
-      } as never);
-
-      expect(removedLocaleWarns()).toHaveLength(0);
     });
   });
 

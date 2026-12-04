@@ -11,17 +11,14 @@ import {
 import { FlowViewEmitter } from './flow-view-emitter';
 import { errNoViewReference, sendAppMessageRequest } from './send-app-message';
 import { AdaptyFlow } from '@/types';
-import { Log, LogContext, LogScope } from '@/logger';
+import { LogContext, LogScope } from '@/logger';
 import { coderFactory } from '@/coders/factory';
 import { MethodName } from '@/types/bridge';
 import { $bridge } from '@/bridge';
 import { AdaptyType } from '@/coders/parse';
 import { Req } from '@/types/schema';
 import { flowLocalizationRegistry } from './flow-localization';
-import {
-  getFlowCustomLocalizationResolver,
-  hasRemovedFlowLocale,
-} from '@adapty/core';
+import { getFlowCustomLocalizationResolver } from '@adapty/core';
 
 export const DEFAULT_PARAMS: Omit<
   CreateFlowViewParamsInput,
@@ -53,13 +50,6 @@ export class FlowViewController {
 
     const log = ctx.call({ methodName: 'createFlowView' });
     log.start(() => ({ flow, params }));
-
-    if (hasRemovedFlowLocale(params)) {
-      Log.warn(
-        'createFlowView',
-        () => '`locale` was removed, use `preferredLocales`',
-      );
-    }
 
     const view = new FlowViewController();
 

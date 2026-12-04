@@ -1,19 +1,14 @@
 import React, {
   forwardRef,
   memo,
-  useEffect,
   useId,
   useImperativeHandle,
   useMemo,
   useState,
 } from 'react';
 import { ViewProps } from 'react-native';
-import {
-  getFlowCustomLocalizationResolver,
-  hasRemovedFlowLocale,
-} from '@adapty/core';
+import { getFlowCustomLocalizationResolver } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
-import { Log } from '@/logger';
 import { coderFactory } from '@/coders/factory';
 import { shouldEnableMock } from '@/utils';
 import {
@@ -67,9 +62,8 @@ export type AdaptyFlowViewProps = ViewProps & {
    * Merged with defaults, then encoded and serialized into `flowJson`
    * alongside `flow`.
    *
-   * Invalid params (e.g. a malformed `preferredLocales` or
-   * `localizationStrategy` from untyped JS) throw `encodingFailed` (2009)
-   * during render. A removed `locale` key is ignored with a warning.
+   * A malformed `preferredLocales` or `localizationStrategy` (e.g. from
+   * untyped JS) throws `encodingFailed` (2009) during render.
    */
   params: CreateFlowViewParamsInput;
   onCloseButtonPress?: FlowEventHandlers['onCloseButtonPress'];
@@ -228,16 +222,6 @@ const AdaptyFlowViewComponent = (
     }),
     [],
   );
-
-  const removedLocale = hasRemovedFlowLocale(params);
-  useEffect(() => {
-    if (removedLocale) {
-      Log.warn(
-        'AdaptyFlowView',
-        () => '`locale` was removed, use `preferredLocales`',
-      );
-    }
-  }, [removedLocale]);
 
   return (
     <NativeAdaptyFlowView

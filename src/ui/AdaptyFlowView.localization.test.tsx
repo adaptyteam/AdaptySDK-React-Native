@@ -2,7 +2,6 @@ import React from 'react';
 import renderer, { act, ReactTestRenderer } from 'react-test-renderer';
 import type { FlowDidAskLocalizationEvent } from '@adapty/core';
 import type { AdaptyFlow } from '@/types';
-import { Log } from '@/logger';
 import type { NativeAdaptyFlowViewProps } from './types';
 
 jest.mock('@/coders/factory', () => ({
@@ -201,24 +200,13 @@ describe('AdaptyFlowView custom localization resolver', () => {
 });
 
 describe('AdaptyFlowView params', () => {
-  let warn: jest.SpyInstance;
-
   beforeEach(() => {
     tree = undefined;
-    warn = jest.spyOn(Log, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(async () => {
     if (tree) await act(async () => tree!.unmount());
-    warn.mockRestore();
   });
-
-  const removedLocaleWarns = () =>
-    warn.mock.calls.filter(([, message]) =>
-      String(typeof message === 'function' ? message() : message).includes(
-        '`locale` was removed',
-      ),
-    );
 
   it('throws encodingFailed during render for an invalid strategy', async () => {
     const consoleError = jest
@@ -257,24 +245,6 @@ describe('AdaptyFlowView params', () => {
     const id = customId();
     expect(typeof id).toBe('string');
     expect(flowLocalizationRegistry.has(id!)).toBe(true);
-  });
-
-  it('warns about a removed locale when it appears', async () => {
-    const withLocale = (preferredLocales: string[]) =>
-      ({
-        preferredLocales,
-        locale: 'en',
-      }) as unknown as AdaptyFlowViewProps['params'];
-
-    await render(
-      <AdaptyFlowView flow={flow} params={{ preferredLocales: [] }} />,
-    );
-    expect(removedLocaleWarns()).toHaveLength(0);
-
-    await render(<AdaptyFlowView flow={flow} params={withLocale([])} />);
-    await render(<AdaptyFlowView flow={flow} params={withLocale(['de'])} />);
-    expect(removedLocaleWarns()).toHaveLength(1);
-    expect(JSON.parse(hostProps().flowJson)).not.toHaveProperty('locale');
   });
 });
 
