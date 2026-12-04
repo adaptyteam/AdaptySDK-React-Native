@@ -1,6 +1,6 @@
 import type { FlowEventHandlers } from './types';
 import { $bridge } from '@/bridge';
-import { EmitterSubscription } from 'react-native';
+import { EventSubscription } from 'react-native';
 import {
   FlowEventId,
   ParsedFlowEvent,
@@ -38,7 +38,7 @@ type EventName = keyof FlowEventHandlers;
  */
 export class FlowViewEmitter {
   private viewId: string;
-  private eventListeners: Map<string, EmitterSubscription> = new Map();
+  private eventListeners: Map<string, EventSubscription> = new Map();
   private handlers: Map<
     EventName,
     {
@@ -61,7 +61,7 @@ export class FlowViewEmitter {
     event: EventName,
     callback: FlowEventHandlers[EventName],
     onRequestClose: () => Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     const nativeEvent = HANDLER_TO_NATIVE_EVENT[event];
 
     if (!nativeEvent) {

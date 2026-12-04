@@ -1340,7 +1340,9 @@ describe('FlowViewController - multiple views isolation', () => {
     // createFlowViewController would call createAdaptyInstance again and
     // reset the bridge, invalidating the first view's listeners).
     const flow2 = await adapty.getFlow('test_placement');
-    const view2 = await (view.constructor as any).create(flow2, {});
+    const view2 = await (view.constructor as any).create(flow2, {
+      preferredLocales: [],
+    });
 
     try {
       const viewId1 = (view as any).id;

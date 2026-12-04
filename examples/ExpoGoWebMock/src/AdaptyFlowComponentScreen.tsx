@@ -86,6 +86,7 @@ export default function AdaptyFlowComponentScreen({
         <View style={componentStyles.flowContainer}>
           <AdaptyFlowView
             flow={flow}
+            params={{ preferredLocales: [] }}
             onPurchaseCompleted={handlePurchaseCompleted}
             onError={handleError}
             onLoadingProductsFailed={handleLoadingProductsFailed}

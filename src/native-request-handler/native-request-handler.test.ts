@@ -79,5 +79,18 @@ describe('NativeRequestHandler', () => {
       expect(handler._listeners.size).toBe(0);
       nativeRemoves.forEach(remove => expect(remove).toHaveBeenCalledTimes(1));
     });
+
+    it('removeAllEventListeners keeps the given subscriptions', () => {
+      const { handler, nativeRemoves } = createHandler();
+      const kept = handler.addRawEventListener('raw_event', jest.fn());
+      handler.addRawEventListener('raw_event', jest.fn());
+      handler.addEventListener('parsed_event', jest.fn());
+
+      handler.removeAllEventListeners([kept]);
+      expect([...handler._listeners]).toEqual([kept]);
+      expect(nativeRemoves[0]).not.toHaveBeenCalled();
+      expect(nativeRemoves[1]).toHaveBeenCalledTimes(1);
+      expect(nativeRemoves[2]).toHaveBeenCalledTimes(1);
+    });
   });
 });
