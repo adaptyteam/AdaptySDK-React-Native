@@ -2,7 +2,6 @@ import React from 'react';
 import renderer, { act, ReactTestRenderer } from 'react-test-renderer';
 import type { FlowDidAskLocalizationEvent } from '@adapty/core';
 import type { AdaptyFlow } from '@/types';
-import type { AdaptyError } from '@/adapty-error';
 import { Log } from '@/logger';
 import type { NativeAdaptyFlowViewProps } from './types';
 
@@ -201,7 +200,7 @@ describe('AdaptyFlowView custom localization resolver', () => {
   });
 });
 
-describe('AdaptyFlowView invalid params', () => {
+describe('AdaptyFlowView params', () => {
   let warn: jest.SpyInstance;
 
   beforeEach(() => {
@@ -214,19 +213,6 @@ describe('AdaptyFlowView invalid params', () => {
     warn.mockRestore();
   });
 
-  const hosts = () => tree!.root.findAllByType('AdaptyFlowView' as never);
-
-  const invalid = (localizationStrategy: unknown) =>
-    ({
-      preferredLocales: [],
-      localizationStrategy,
-    }) as unknown as AdaptyFlowViewProps['params'];
-
-  const valid: AdaptyFlowViewProps['params'] = { preferredLocales: [] };
-
-  const errorCodes = (onError: jest.Mock) =>
-    onError.mock.calls.map(([error]) => (error as AdaptyError).codeName);
-
   const removedLocaleWarns = () =>
     warn.mock.calls.filter(([, message]) =>
       String(typeof message === 'function' ? message() : message).includes(
@@ -234,215 +220,20 @@ describe('AdaptyFlowView invalid params', () => {
       ),
     );
 
-  it('renders no host and reports encodingFailed once', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-
-    expect(hosts()).toHaveLength(0);
-    expect(errorCodes(onError)).toStrictEqual(['encodingFailed']);
-    expect(
-      String((onError.mock.calls[0]![0] as AdaptyError).message),
-    ).toContain('localizationStrategy');
-  });
-
-  it('does not report again on a re-render with equal params', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-
-    expect(onError).toHaveBeenCalledTimes(1);
-  });
-
-  it('reports once under StrictMode', async () => {
-    const onError = jest.fn();
-    await render(
-      <React.StrictMode>
-        <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />
-      </React.StrictMode>,
-    );
-
-    expect(onError).toHaveBeenCalledTimes(1);
-  });
-
-  it('valid → invalid → valid: host, one report, host again', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={valid} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(1);
-    expect(onError).not.toHaveBeenCalled();
-
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(0);
-    expect(onError).toHaveBeenCalledTimes(1);
-
-    await render(
-      <AdaptyFlowView flow={flow} params={valid} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(1);
-    expect(onError).toHaveBeenCalledTimes(1);
-  });
-
-  it('valid (toJSON → undefined) → invalid → valid: host removed, one report, host back', async () => {
-    const validToJson = {
-      preferredLocales: [],
-      toJSON: () => undefined,
-    } as AdaptyFlowViewProps['params'];
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={validToJson} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(1);
-    expect(onError).not.toHaveBeenCalled();
-
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(0);
-    expect(errorCodes(onError)).toStrictEqual(['encodingFailed']);
-
-    await render(
-      <AdaptyFlowView flow={flow} params={validToJson} onError={onError} />,
-    );
-    expect(hosts()).toHaveLength(1);
-    expect(onError).toHaveBeenCalledTimes(1);
-  });
-
-  it('reports the same invalid params again after valid ones', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    await render(
-      <AdaptyFlowView flow={flow} params={valid} onError={onError} />,
-    );
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-
-    expect(onError).toHaveBeenCalledTimes(2);
-  });
-
-  it('reports a different problem again', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    await render(
-      <AdaptyFlowView
-        flow={flow}
-        params={
-          { preferredLocales: 'en' } as unknown as AdaptyFlowViewProps['params']
-        }
-        onError={onError}
-      />,
-    );
-
-    expect(errorCodes(onError)).toStrictEqual([
-      'encodingFailed',
-      'encodingFailed',
-    ]);
-  });
-
-  it('does not throw during render for a BigInt strategy', async () => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView
-        flow={flow}
-        params={invalid(BigInt(1))}
-        onError={onError}
-      />,
-    );
-
-    expect(hosts()).toHaveLength(0);
-    expect(errorCodes(onError)).toStrictEqual(['encodingFailed']);
-  });
-
-  it('reports once when onError is added after the invalid render', async () => {
-    await render(<AdaptyFlowView flow={flow} params={invalid('x')} />);
-
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid('x')} onError={onError} />,
-    );
-    const laterOnError = jest.fn();
-    await render(
-      <AdaptyFlowView
-        flow={flow}
-        params={invalid('x')}
-        onError={laterOnError}
-      />,
-    );
-
-    expect(onError).toHaveBeenCalledTimes(1);
-    expect(laterOnError).not.toHaveBeenCalled();
-  });
-
-  it('does not throw for a cyclic invalid strategy', async () => {
-    const cyclic: Record<string, unknown> = {};
-    cyclic['self'] = cyclic;
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={invalid(cyclic)} onError={onError} />,
-    );
-
-    expect(hosts()).toHaveLength(0);
-    expect(errorCodes(onError)).toStrictEqual(['encodingFailed']);
-  });
-
-  it('reports a throwing localizationStrategy getter without throwing', async () => {
+  it('throws encodingFailed during render for an invalid strategy', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
     const params = {
       preferredLocales: [],
-      get localizationStrategy(): never {
-        throw new Error('getter');
-      },
-    };
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView flow={flow} params={params} onError={onError} />,
-    );
+      localizationStrategy: 'x',
+    } as unknown as AdaptyFlowViewProps['params'];
 
-    expect(hosts()).toHaveLength(0);
-    expect(errorCodes(onError)).toStrictEqual(['encodingFailed']);
-  });
-
-  it.each<[string, () => unknown]>([
-    ['a BigInt', () => BigInt(1)],
-    [
-      'a cyclic object',
-      () => {
-        const cyclic: Record<string, unknown> = {};
-        cyclic['self'] = cyclic;
-        return cyclic;
-      },
-    ],
-  ])('renders with %s as the removed locale', async (_name, locale) => {
-    const onError = jest.fn();
-    await render(
-      <AdaptyFlowView
-        flow={flow}
-        params={
-          {
-            preferredLocales: ['en'],
-            locale: locale(),
-          } as unknown as AdaptyFlowViewProps['params']
-        }
-        onError={onError}
-      />,
-    );
-
-    expect(hosts()).toHaveLength(1);
-    expect(JSON.parse(hostProps().flowJson)).not.toHaveProperty('locale');
-    expect(removedLocaleWarns()).toHaveLength(1);
-    expect(onError).not.toHaveBeenCalled();
+    await expect(
+      render(<AdaptyFlowView flow={flow} params={params} />),
+    ).rejects.toMatchObject({ codeName: 'encodingFailed' });
+    tree = undefined;
+    consoleError.mockRestore();
   });
 
   it("switches from 'system' to a custom resolver", async () => {
@@ -468,7 +259,7 @@ describe('AdaptyFlowView invalid params', () => {
     expect(flowLocalizationRegistry.has(id!)).toBe(true);
   });
 
-  it('warns about a removed locale once per configuration', async () => {
+  it('warns about a removed locale when it appears', async () => {
     const withLocale = (preferredLocales: string[]) =>
       ({
         preferredLocales,
@@ -476,23 +267,14 @@ describe('AdaptyFlowView invalid params', () => {
       }) as unknown as AdaptyFlowViewProps['params'];
 
     await render(
-      <React.StrictMode>
-        <AdaptyFlowView flow={flow} params={withLocale([])} />
-      </React.StrictMode>,
+      <AdaptyFlowView flow={flow} params={{ preferredLocales: [] }} />,
     );
-    await render(
-      <React.StrictMode>
-        <AdaptyFlowView flow={flow} params={withLocale([])} />
-      </React.StrictMode>,
-    );
-    expect(removedLocaleWarns()).toHaveLength(1);
+    expect(removedLocaleWarns()).toHaveLength(0);
 
-    await render(
-      <React.StrictMode>
-        <AdaptyFlowView flow={flow} params={withLocale(['de'])} />
-      </React.StrictMode>,
-    );
-    expect(removedLocaleWarns()).toHaveLength(2);
+    await render(<AdaptyFlowView flow={flow} params={withLocale([])} />);
+    await render(<AdaptyFlowView flow={flow} params={withLocale(['de'])} />);
+    expect(removedLocaleWarns()).toHaveLength(1);
+    expect(JSON.parse(hostProps().flowJson)).not.toHaveProperty('locale');
   });
 });
 

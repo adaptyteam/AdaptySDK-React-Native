@@ -5,17 +5,14 @@ import React, {
   useId,
   useImperativeHandle,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { ViewProps } from 'react-native';
 import {
   getFlowCustomLocalizationResolver,
   hasRemovedFlowLocale,
-  readFlowViewParams,
 } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
-import { AdaptyError } from '@/adapty-error';
 import { Log } from '@/logger';
 import { coderFactory } from '@/coders/factory';
 import { shouldEnableMock } from '@/utils';
@@ -71,9 +68,8 @@ export type AdaptyFlowViewProps = ViewProps & {
    * alongside `flow`.
    *
    * Invalid params (e.g. a malformed `preferredLocales` or
-   * `localizationStrategy` from untyped JS) render nothing and are reported
-   * after commit via `onError` with `encodingFailed` (2009), once per invalid
-   * configuration. A removed `locale` key is ignored with a warning.
+   * `localizationStrategy` from untyped JS) throw `encodingFailed` (2009)
+   * during render. A removed `locale` key is ignored with a warning.
    */
   params: CreateFlowViewParamsInput;
   onCloseButtonPress?: FlowEventHandlers['onCloseButtonPress'];
@@ -95,10 +91,6 @@ export type AdaptyFlowViewProps = ViewProps & {
    * `detail` follows the event format); on iOS below 16 with
    * `platformNotSupported` (4001). The view then stays empty and the return
    * value is ignored.
-   *
-   * Invalid `params` are reported here with `encodingFailed` (2009) after
-   * commit, once per invalid configuration; no native view is created. Without
-   * this prop the error is not reported; adding it later reports it once.
    */
   onError?: FlowEventHandlers['onError'];
   onLoadingProductsFailed?: FlowEventHandlers['onLoadingProductsFailed'];
@@ -167,50 +159,38 @@ const AdaptyFlowViewComponent = (
 ) => {
   const reactId = useId();
 
-  // Pure check first, reading each field once: invalid params (e.g. a BigInt)
-  // may not survive stringify, a getter may throw on a second read
-  const { problem, params: checkedParams } = readFlowViewParams(params);
-
   // Value-stable key: avoids re-encoding when params is an inline object (wrong usage).
-  // Built from the snapshot (supported fields only) and tagged with validity,
-  // so valid and invalid params never share a key.
-  const paramsKey =
-    checkedParams === undefined
-      ? `invalid:${problem}`
-      : `valid:${JSON.stringify(checkedParams)}`;
+  const paramsKey = JSON.stringify(params);
 
   // Stable while a resolver is set, so a new resolver function keeps the view
   const resolverId = useFlowLocalizationResolverId(
-    checkedParams &&
-      getFlowCustomLocalizationResolver(checkedParams.localizationStrategy),
+    getFlowCustomLocalizationResolver(params.localizationStrategy),
   );
 
+  // Invalid params throw `encodingFailed` from the coder during render
   const flowJson = useMemo(() => {
-    if (checkedParams === undefined) return undefined;
     const encodedFlow = coderFactory.createFlowCoder().encode(flow);
     const paramsWithDefaults = {
       ...COMPONENT_DEFAULT_PARAMS,
-      ...checkedParams,
+      ...params,
     };
     const encodedParams = coderFactory
       .createUiCreateFlowViewParamsCoder()
       .encode(paramsWithDefaults, { customLocalizationResolverId: resolverId });
     return JSON.stringify({ flow: encodedFlow, ...encodedParams });
     // params is tracked by value via paramsKey (functions are dropped)
-  }, [flow, paramsKey, problem, resolverId]);
-
-  const configurationKey = flowJson ?? paramsKey;
+  }, [flow, paramsKey, resolverId]);
 
   // A new configuration gets a new id: native viewId and host key. Updated
   // during render (not via a ref), so an uncommitted render can't shift seq
   const [configuration, setConfiguration] = useState(() => ({
-    key: configurationKey,
+    key: flowJson,
     seq: 0,
   }));
   let seq = configuration.seq;
-  if (configuration.key !== configurationKey) {
+  if (configuration.key !== flowJson) {
     seq = configuration.seq + 1;
-    setConfiguration({ key: configurationKey, seq });
+    setConfiguration({ key: flowJson, seq });
   }
   const viewId = `${flow.id}_${reactId}:${seq}`;
 
@@ -249,34 +229,15 @@ const AdaptyFlowViewComponent = (
     [],
   );
 
-  // Reported after commit (never from a discarded render), once per configuration
-  const errorReportedKeyRef = useRef<string | null>(null);
+  const removedLocale = hasRemovedFlowLocale(params);
   useEffect(() => {
-    if (problem === undefined) {
-      errorReportedKeyRef.current = null;
-      return;
+    if (removedLocale) {
+      Log.warn(
+        'AdaptyFlowView',
+        () => '`locale` was removed, use `preferredLocales`',
+      );
     }
-    if (errorReportedKeyRef.current === configurationKey || !onError) return;
-    errorReportedKeyRef.current = configurationKey;
-    onError(AdaptyError.failedToEncode(problem));
-  }, [configurationKey, problem, onError]);
-
-  const removedLocale = problem === undefined && hasRemovedFlowLocale(params);
-  const warnedKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!removedLocale) {
-      warnedKeyRef.current = null;
-      return;
-    }
-    if (warnedKeyRef.current === configurationKey) return;
-    warnedKeyRef.current = configurationKey;
-    Log.warn(
-      'AdaptyFlowView',
-      () => '`locale` was removed, use `preferredLocales`',
-    );
-  }, [configurationKey, removedLocale]);
-
-  if (flowJson === undefined) return null;
+  }, [removedLocale]);
 
   return (
     <NativeAdaptyFlowView

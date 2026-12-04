@@ -21,9 +21,7 @@ import { flowLocalizationRegistry } from './flow-localization';
 import {
   getFlowCustomLocalizationResolver,
   hasRemovedFlowLocale,
-  readFlowViewParams,
 } from '@adapty/core';
-import { AdaptyError } from '@/adapty-error';
 
 export const DEFAULT_PARAMS: Omit<
   CreateFlowViewParamsInput,
@@ -63,12 +61,6 @@ export class FlowViewController {
       );
     }
 
-    // Validated before any spread: a throwing getter becomes encodingFailed
-    const checked = readFlowViewParams(params);
-    if (checked.problem !== undefined) {
-      throw AdaptyError.failedToEncode(checked.problem);
-    }
-
     const view = new FlowViewController();
 
     const flowCoder = coderFactory.createFlowCoder();
@@ -78,7 +70,7 @@ export class FlowViewController {
     // Set default values for required parameters
     const paramsWithDefaults: CreateFlowViewParamsInput = {
       ...DEFAULT_PARAMS,
-      ...checked.params,
+      ...params,
     };
 
     // Native asks the resolver only while the view is being created

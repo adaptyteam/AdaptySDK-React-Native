@@ -191,62 +191,23 @@ describe('FlowViewController', () => {
       });
     });
 
-    it('rejects an invalid strategy object before registering it', async () => {
-      const register = jest.spyOn(flowLocalizationRegistry, 'register');
-
-      // The old shape
-      await expect(
-        FlowViewController.create(flow, {
-          preferredLocales: [],
-          localizationStrategy: { resolver: 'system', customResolver },
-        } as never),
-      ).rejects.toMatchObject({ codeName: 'encodingFailed' });
-
-      expect(register).not.toHaveBeenCalled();
-      expect(mockParamsEncode).not.toHaveBeenCalled();
-      expect($bridge.request).not.toHaveBeenCalled();
-      register.mockRestore();
-    });
-
-    it('rejects a throwing localizationStrategy getter with encodingFailed', async () => {
-      const hostile = {
-        preferredLocales: [],
-        get localizationStrategy(): never {
-          throw new Error('getter');
-        },
-      };
-
-      await expect(
-        FlowViewController.create(flow, hostile),
-      ).rejects.toMatchObject({ codeName: 'encodingFailed' });
-
-      expect($bridge.request).not.toHaveBeenCalled();
-    });
-
-    it('passes the validated snapshot to the coder', async () => {
+    it('does not register an invalid strategy object and leaves it to the coder', async () => {
       (jest.mocked(($bridge as any).request) as jest.Mock).mockResolvedValue({
         id: 'uuid-1',
       });
-      let reads = 0;
-      const strategy = { customResolver };
-      const counted = {
-        preferredLocales: ['en'],
-        get localizationStrategy() {
-          reads++;
-          return strategy;
-        },
-      };
+      const register = jest.spyOn(flowLocalizationRegistry, 'register');
 
-      await FlowViewController.create(flow, counted);
+      // The old shape
+      await FlowViewController.create(flow, {
+        preferredLocales: [],
+        localizationStrategy: { resolver: 'system', customResolver },
+      } as never);
 
-      expect(reads).toBe(1);
-      const encoded = mockParamsEncode.mock.calls[0]?.[0] as Record<
-        string,
-        unknown
-      >;
-      expect(
-        Object.getOwnPropertyDescriptor(encoded, 'localizationStrategy'),
-      ).toMatchObject({ value: { customResolver } });
+      expect(register).not.toHaveBeenCalled();
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: undefined,
+      });
+      register.mockRestore();
     });
   });
 
