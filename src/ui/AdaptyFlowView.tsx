@@ -50,8 +50,8 @@ export type AdaptyFlowViewProps = ViewProps & {
    * @remarks
    * Encoded and serialized to JSON (`flowJson`) before it is handed to the
    * native view. Keep the reference stable across renders (e.g. memoized or
-   * held in state) — a new object identity re-runs the coder and
-   * `JSON.stringify` on every render.
+   * held in state): a new object identity re-runs the coder and
+   * `JSON.stringify`, though an equal result does not remount the view.
    */
   flow: AdaptyFlow;
   /**
@@ -59,8 +59,11 @@ export type AdaptyFlowViewProps = ViewProps & {
    * the flow's default localization).
    *
    * @remarks
-   * Merged with defaults, then encoded and serialized into `flowJson`
-   * alongside `flow`.
+   * Compared by value (functions excluded), so an inline object literal is
+   * fine and needs no `useMemo`. Merged with defaults, then encoded and
+   * serialized into `flowJson` alongside `flow`; a change of the result
+   * (e.g. another `preferredLocales` list) remounts the native view and
+   * restarts the flow. Swapping the `customResolver` function does not.
    *
    * A malformed `preferredLocales` or `localizationStrategy` (e.g. from
    * untyped JS) throws `encodingFailed` (2009) during render.
@@ -153,7 +156,7 @@ const AdaptyFlowViewComponent = (
 ) => {
   const reactId = useId();
 
-  // Value-stable key: avoids re-encoding when params is an inline object (wrong usage).
+  // Tracked by value, so an inline params object doesn't re-encode
   const paramsKey = JSON.stringify(params);
 
   // Stable while a resolver is set, so a new resolver function keeps the view
@@ -161,7 +164,7 @@ const AdaptyFlowViewComponent = (
     getFlowCustomLocalizationResolver(params.localizationStrategy),
   );
 
-  // Invalid params throw `encodingFailed` from the coder during render
+  // A malformed preferredLocales or localizationStrategy throws `encodingFailed` from the coder
   const flowJson = useMemo(() => {
     const encodedFlow = coderFactory.createFlowCoder().encode(flow);
     const paramsWithDefaults = {
