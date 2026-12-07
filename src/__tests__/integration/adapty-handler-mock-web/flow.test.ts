@@ -17,7 +17,7 @@ describe('Adapty - Flow', () => {
 
   it('sendAppMessage resolves in mock mode', async () => {
     const flow = await adapty.getFlow('test_placement');
-    const view = await createFlowView(flow);
+    const view = await createFlowView(flow, { preferredLocales: [] });
 
     await expect(view.sendAppMessage({ a: 1 })).resolves.toBeUndefined();
   });

@@ -78,6 +78,7 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
     try {
       // Create flow view
       view = await createFlowView(flow, {
+        preferredLocales: [],
         customTags: {
           USERNAME: 'User',
           CITY: 'React Native',

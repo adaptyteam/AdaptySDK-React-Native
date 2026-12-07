@@ -1,6 +1,6 @@
 import type { OnboardingEventHandlers } from './types';
 import { $bridge } from '@/bridge';
-import { EmitterSubscription } from 'react-native';
+import { EventSubscription } from 'react-native';
 import { ParsedOnboardingEvent } from '@/types/onboarding-events';
 import { LogContext } from '@/logger';
 import {
@@ -32,7 +32,7 @@ type EventName = keyof OnboardingEventHandlers;
  */
 export class OnboardingViewEmitter {
   private viewId: string;
-  private eventListeners: Map<string, EmitterSubscription> = new Map();
+  private eventListeners: Map<string, EventSubscription> = new Map();
   private handlers: Map<
     EventName,
     {
@@ -50,7 +50,7 @@ export class OnboardingViewEmitter {
     event: EventName,
     callback: OnboardingEventHandlers[EventName],
     onRequestClose: () => Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     const config = HANDLER_TO_EVENT_CONFIG[event];
 
     if (!config) {

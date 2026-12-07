@@ -1,4 +1,4 @@
-import type { EmitterSubscription } from 'react-native';
+import type { EventSubscription } from 'react-native';
 import { AdaptyBridgeEventEmitter } from '@/adapty-bridge-event-emitter';
 import { $bridge } from '@/bridge';
 import { Log } from '@/logger';
@@ -17,7 +17,7 @@ describe('AdaptyBridgeEventEmitter', () => {
     remove = jest.fn();
     addEventListener.mockReturnValue({
       remove,
-    } as unknown as EmitterSubscription);
+    } as unknown as EventSubscription);
   });
 
   /** The promoted-purchase configuration, which is the only live one. */
@@ -195,7 +195,7 @@ describe('AdaptyBridgeEventEmitter', () => {
       // target. This is the ordering the snapshot actually changes: iterating
       // the live Set would skip `victim` entirely, because a Set entry deleted
       // during iteration is never visited.
-      let subscription!: EmitterSubscription;
+      let subscription!: EventSubscription;
       emitter.addListener(() => {
         subscription.remove();
       });

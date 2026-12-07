@@ -81,6 +81,7 @@ interface ResponseRegistry {
   // Adapty UI - Flow native actions
   adapty_ui_open_url?: components['requests']['AdaptyUIOpenUrl.Response'];
   adapty_ui_request_app_review?: components['requests']['AdaptyUIRequestAppReview.Response'];
+  flow_view_did_answer_localization?: components['requests']['FlowViewDidAnswerLocalization.Response'];
 }
 
 /**

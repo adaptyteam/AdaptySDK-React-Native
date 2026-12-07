@@ -1,6 +1,9 @@
 import { FlowViewController } from './flow-view-controller';
 import type { AdaptyFlow } from '@/types';
 import { $bridge } from '@/bridge';
+import { flowLocalizationRegistry } from './flow-localization';
+
+const mockParamsEncode = jest.fn();
 
 jest.mock('@/bridge', () => {
   const actual = jest.requireActual('@/bridge');
@@ -21,7 +24,7 @@ jest.mock('@/coders/factory', () => {
         encode: jest.fn().mockReturnValue({ encoded: true }),
       })),
       createUiCreateFlowViewParamsCoder: jest.fn(() => ({
-        encode: jest.fn().mockReturnValue({}),
+        encode: mockParamsEncode,
       })),
       createUiDialogConfigCoder: jest.fn(() => ({
         encode: jest.fn().mockReturnValue({ cfg: true }),
@@ -58,6 +61,7 @@ describe('FlowViewController', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockParamsEncode.mockReset().mockReturnValue({});
   });
 
   describe('create', () => {
@@ -66,7 +70,9 @@ describe('FlowViewController', () => {
         id: 'uuid-1',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       expect($bridge.request).toHaveBeenCalledWith(
         'adapty_ui_create_flow_view',
@@ -84,7 +90,9 @@ describe('FlowViewController', () => {
         locale: 'es',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       expect(view.locale).toBe('es');
     });
@@ -94,9 +102,111 @@ describe('FlowViewController', () => {
         new Error('boom'),
       );
 
-      await expect(FlowViewController.create(flow, {} as any)).rejects.toThrow(
+      await expect(
+        FlowViewController.create(flow, { preferredLocales: [] }),
+      ).rejects.toThrow('boom');
+    });
+  });
+
+  describe('create with a custom localization resolver', () => {
+    const customResolver = jest.fn(() => 'en');
+    const params = {
+      preferredLocales: [],
+      localizationStrategy: { customResolver },
+    };
+
+    const resolverIdOf = (): string => {
+      const options = mockParamsEncode.mock.calls[0]?.[1] as {
+        customLocalizationResolverId?: string;
+      };
+      return options.customLocalizationResolverId as string;
+    };
+
+    it('registers the custom resolver for the duration of the create request', async () => {
+      let registeredDuringRequest = false;
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockImplementation(
+        async () => {
+          registeredDuringRequest = flowLocalizationRegistry.has(
+            resolverIdOf(),
+          );
+          return { id: 'uuid-1' };
+        },
+      );
+
+      await FlowViewController.create(flow, params);
+
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: expect.any(String),
+      });
+      expect(registeredDuringRequest).toBe(true);
+      expect(flowLocalizationRegistry.has(resolverIdOf())).toBe(false);
+    });
+
+    it('unregisters the resolver when the request rejects', async () => {
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockRejectedValue(
+        new Error('boom'),
+      );
+
+      await expect(FlowViewController.create(flow, params)).rejects.toThrow(
         'boom',
       );
+
+      expect(flowLocalizationRegistry.has(resolverIdOf())).toBe(false);
+    });
+
+    it('unregisters the resolver when encode throws', async () => {
+      let resolverId: string | undefined;
+      mockParamsEncode.mockImplementation(
+        (
+          _params: unknown,
+          options: { customLocalizationResolverId?: string },
+        ) => {
+          resolverId = options.customLocalizationResolverId;
+          throw new Error('encode failed');
+        },
+      );
+
+      await expect(FlowViewController.create(flow, params)).rejects.toThrow(
+        'encode failed',
+      );
+
+      expect(resolverId).toEqual(expect.any(String));
+      expect(flowLocalizationRegistry.has(resolverId as string)).toBe(false);
+      expect($bridge.request).not.toHaveBeenCalled();
+    });
+
+    it('passes no resolver id without a custom resolver', async () => {
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockResolvedValue({
+        id: 'uuid-1',
+      });
+
+      await FlowViewController.create(flow, {
+        preferredLocales: [],
+        localizationStrategy: 'legacy',
+      });
+
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: undefined,
+      });
+    });
+
+    it('does not register an invalid strategy object and leaves it to the coder', async () => {
+      (jest.mocked(($bridge as any).request) as jest.Mock).mockResolvedValue({
+        id: 'uuid-1',
+      });
+      const register = jest.spyOn(flowLocalizationRegistry, 'register');
+
+      // The old shape
+      await FlowViewController.create(flow, {
+        preferredLocales: [],
+        localizationStrategy: { resolver: 'system', customResolver },
+      } as never);
+
+      expect(register).not.toHaveBeenCalled();
+      expect(mockParamsEncode).toHaveBeenCalledWith(expect.anything(), {
+        customLocalizationResolverId: undefined,
+      });
+      register.mockRestore();
     });
   });
 
@@ -106,7 +216,9 @@ describe('FlowViewController', () => {
         .mockResolvedValueOnce({ id: 'uuid-2' }) // create
         .mockResolvedValueOnce(undefined); // present
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
       await expect(view.present()).resolves.toBeUndefined();
 
       expect($bridge.request).toHaveBeenLastCalledWith(
@@ -140,7 +252,9 @@ describe('FlowViewController', () => {
         removeAllListeners: removeAllListenersMock,
       }));
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
       view.setEventHandlers({ onCloseButtonPress: () => true });
 
       await view.dismiss();
@@ -168,7 +282,9 @@ describe('FlowViewController', () => {
         removeAllListeners: removeAllListenersMock,
       }));
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
       view.setEventHandlers({ onCloseButtonPress: () => true });
 
       await view.dismiss({ destroy: false });
@@ -205,7 +321,9 @@ describe('FlowViewController', () => {
         removeAllListeners: removeAllListenersMock,
       }));
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
       view.setEventHandlers({ onCloseButtonPress: () => true });
 
       await view.destroy();
@@ -242,7 +360,9 @@ describe('FlowViewController', () => {
         id: 'uuid-4',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       // FlowViewEmitter is created during create() with DEFAULT_FLOW_EVENT_HANDLERS
       expect(FlowViewEmitter).toHaveBeenCalledWith('uuid-4');
@@ -284,7 +404,9 @@ describe('FlowViewController', () => {
         id: 'uuid-5',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       // FlowViewEmitter created once during create()
       expect(FlowViewEmitter).toHaveBeenCalledTimes(1);
@@ -341,7 +463,9 @@ describe('FlowViewController', () => {
         id: 'uuid-7',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       // Clear handlers set during create
       handlers.clear();
@@ -390,7 +514,9 @@ describe('FlowViewController', () => {
         id: 'uuid-8',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       // After create, default handlers should be registered
       // (onCloseButtonPress, onAndroidSystemBack, onRestoreCompleted, onError, onPurchaseCompleted, onUrlPress)
@@ -438,7 +564,9 @@ describe('FlowViewController', () => {
         id: 'uuid-6',
       });
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       // Clear mock call count from default handlers registration during create
       addListener.mockClear();
@@ -466,7 +594,9 @@ describe('FlowViewController', () => {
         .mockResolvedValueOnce({ id: 'uuid-5' }) // create
         .mockResolvedValueOnce('primary'); // showDialog result
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       const result = await view.showDialog({
         primaryActionTitle: 'OK',
@@ -503,7 +633,9 @@ describe('FlowViewController', () => {
         .mockResolvedValueOnce({ id: 'uuid-6' }) // create
         .mockResolvedValueOnce(true); // raw Void success from the bridge
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       await expect(view.sendAppMessage({ coins: 10 })).resolves.toBeUndefined();
       expect($bridge.request).toHaveBeenLastCalledWith(
@@ -524,7 +656,9 @@ describe('FlowViewController', () => {
         .mockResolvedValueOnce({ id: 'uuid-7' }) // create
         .mockResolvedValue(true);
 
-      const view = await FlowViewController.create(flow, {} as any);
+      const view = await FlowViewController.create(flow, {
+        preferredLocales: [],
+      });
 
       await view.sendAppMessage({ step: 1 });
       const first = lastBody().message_id;

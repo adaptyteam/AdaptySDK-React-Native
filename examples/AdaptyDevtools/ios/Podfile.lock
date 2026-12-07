@@ -1400,7 +1400,7 @@ PODS:
     - React-RCTFBReactNativeSpec
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-  - react-native-adapty-sdk (4.4.0):
+  - react-native-adapty-sdk (4.6.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2198,7 +2198,7 @@ SPEC CHECKSUMS:
   React-logger: 517377b1d2ba7ac722d47fb2183b98de86632063
   React-Mapbuffer: 7d792cb0f9deffefa85c1c366025a694e3f0bafa
   React-microtasksnativemodule: ed07f2f9ff4a848db25eb608306afffc45a7f5e4
-  react-native-adapty-sdk: 0fa2b06b3aae80b8a4eb52cf89e728d490285bb4
+  react-native-adapty-sdk: f011db89beb6d574d79adcf5c94a3f4c3c839fef
   react-native-safe-area-context: 578cbb828d4f0795bcf14adfb3e7e481a5be6f62
   React-NativeModulesApple: b94faa2dce6d8c0a9d722ed7ee27b996d28b62d1
   React-networking: 82a21cd4ab792254f6bde0090fb2e086c0b3e5ad

@@ -9,6 +9,7 @@ describe('AdaptyFlowView observer props', () => {
     const element = (
       <AdaptyFlowView
         flow={{ id: 'flow-1' } as any}
+        params={{ preferredLocales: [] }}
         onObserverPurchaseInitiated={(_product, onStart, onFinish) => {
           onStart();
           onFinish();
