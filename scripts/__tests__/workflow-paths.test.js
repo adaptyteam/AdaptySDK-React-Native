@@ -143,6 +143,7 @@ const SHARED_NOISE = [
   '.eslintrc.js',
   'examples/BasicExample/App.tsx',
   'examples/FocusJournalExpo/package.json',
+  'scripts/rn-template-canary/cli.cjs',
 ];
 
 // SwiftPM is iOS-only and no Android job builds the SwiftPM app, so all of it — android/
@@ -224,6 +225,27 @@ describe('android-builds.yml selects', () => {
   );
 });
 
+// The canary builds a fresh template from its own script, not from the SDK's build inputs;
+// it validates only itself on PRs.
+const CANARY_INPUTS = [
+  'scripts/rn-template-canary/cli.cjs',
+  'scripts/__tests__/rn-template-canary.patch.test.js',
+  'scripts/__tests__/fixtures/rn-template-canary/Podfile',
+];
+const CANARY_NOISE = ['src/adapty-handler.ts', 'README.md'];
+
+describe('newest-rn-compat.yml selects', () => {
+  const [patterns] = pathsBlocks('newest-rn-compat.yml');
+
+  it.each(CANARY_INPUTS)('runs for %s', (file) => {
+    expect(runsFor(patterns, file)).toBe(true);
+  });
+
+  it.each(CANARY_NOISE)('skips %s', (file) => {
+    expect(runsFor(patterns, file)).toBe(false);
+  });
+});
+
 /**
  * Everything tracked that neither build filter selects, classified once so that new files
  * cannot join the list quietly.
@@ -247,6 +269,7 @@ const NOT_A_BUILD_INPUT = {
     '.github/ISSUE_TEMPLATE/',
     'jest/',
     'scripts/__tests__/',
+    'scripts/rn-template-canary/',
   ],
   // Lint, format, jest and Expo-plugin entry points: no step in either workflow runs them.
   files: [
@@ -265,6 +288,7 @@ const NOT_A_BUILD_INPUT = {
     '.github/workflows/publish.yml',
     '.github/workflows/publish-docs.yml',
     '.github/workflows/kids-mode-ios.yml',
+    '.github/workflows/newest-rn-compat.yml',
   ],
   suffixes: ['.md'], // documentation, wherever it lives
 };
@@ -300,7 +324,14 @@ describe('every tracked file is either a build input or classified as noise', ()
 // The fixtures above are only evidence if they name files that exist; a rename would otherwise
 // leave them asserting glob behaviour against paths the repo no longer has.
 describe('fixtures', () => {
-  it.each([...SHARED_INPUTS, ...SHARED_NOISE, ...IOS_ONLY, ...ANDROID_ONLY])(
+  it.each([
+    ...SHARED_INPUTS,
+    ...SHARED_NOISE,
+    ...IOS_ONLY,
+    ...ANDROID_ONLY,
+    ...CANARY_INPUTS,
+    ...CANARY_NOISE,
+  ])(
     '%s is tracked',
     (file) => {
       expect(TRACKED.has(file)).toBe(true);
