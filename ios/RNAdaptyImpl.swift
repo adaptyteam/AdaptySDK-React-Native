@@ -67,6 +67,7 @@ public final class RNAdaptyImpl: NSObject {
             "flow_view_did_appear",
             "flow_view_did_disappear",
             "flow_view_did_ask_permission",
+            "flow_view_did_ask_localization",
             "flow_view_did_request_app_review",
             "flow_view_observer_did_initiate_purchase",
             "flow_view_observer_did_initiate_restore",

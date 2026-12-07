@@ -23,6 +23,7 @@ on:
       - 'yarn.lock'
       - 'scripts/**'
       - '!scripts/__tests__/**'   # jest-only, run by pr-validation
+      - '!scripts/rn-template-canary/**'   # canary-only, run by rn-template-canary
       - 'examples/AdaptyDevtools/**'
       - 'examples/AdaptyDevtoolsSpm/**'
       - '.github/workflows/ios-builds.yml'

@@ -76,7 +76,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('encodes the request with the committed view id and resolves to undefined', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
 
     await expect(
       ref.current!.sendAppMessage({ action: 'confirmed' }),
@@ -99,7 +105,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('rejects with the native error', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
 
     const nativeError = new Error('viewNotFound');
     mockRequest.mockRejectedValueOnce(nativeError);
@@ -112,11 +124,21 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
   it('keeps the handle identity across re-renders', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={() => false} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+        onAppeared={() => false}
+      />,
     );
     const handle = ref.current;
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={() => true} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+        onAppeared={() => true}
+      />,
     );
     expect(ref.current).toBe(handle);
   });
@@ -125,13 +147,21 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     const ref = createRef<AdaptyFlowViewRef>();
     const flow = flowA();
     await render(
-      <AdaptyFlowView ref={ref} flow={flow} params={{ locale: 'en' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flow}
+        params={{ preferredLocales: ['en'] }}
+      />,
     );
     const oldId = hostViewId();
     const oldHost = host();
 
     await render(
-      <AdaptyFlowView ref={ref} flow={flow} params={{ locale: 'es' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flow}
+        params={{ preferredLocales: ['es'] }}
+      />,
     );
     const newId = hostViewId();
     expect(newId).not.toBe(oldId);
@@ -155,7 +185,11 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     const App = ({ locale }: { locale: string }) => (
       <>
         <Sibling locale={locale} />
-        <AdaptyFlowView ref={ref} flow={flow} params={{ locale }} />
+        <AdaptyFlowView
+          ref={ref}
+          flow={flow}
+          params={{ preferredLocales: [locale] }}
+        />
       </>
     );
 
@@ -170,14 +204,22 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
   it('keeps the view id when re-rendered with equal flowJson', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} params={{ locale: 'en' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: ['en'] }}
+      />,
     );
     const id = hostViewId();
     const oldHost = host();
 
     // New object identities, same encoded value
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} params={{ locale: 'en' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: ['en'] }}
+      />,
     );
     expect(hostViewId()).toBe(id);
     expect(host()).toBe(oldHost);
@@ -187,7 +229,11 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     const ref = createRef<AdaptyFlowViewRef>();
     const flow = flowA();
     await render(
-      <AdaptyFlowView ref={ref} flow={flow} params={{ locale: 'en' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flow}
+        params={{ preferredLocales: ['en'] }}
+      />,
     );
     const oldId = hostViewId();
     const handle = ref.current!;
@@ -199,7 +245,11 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     const first = handle.sendAppMessage({ step: 1 });
 
     await render(
-      <AdaptyFlowView ref={ref} flow={flow} params={{ locale: 'es' }} />,
+      <AdaptyFlowView
+        ref={ref}
+        flow={flow}
+        params={{ preferredLocales: ['es'] }}
+      />,
     );
     const newId = hostViewId();
     expect(newId).not.toBe(oldId);
@@ -216,7 +266,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('rejects without a bridge call after unmount', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        ref={ref}
+        flow={flowA()}
+        params={{ preferredLocales: [] }}
+      />,
+    );
     const handle = ref.current!;
 
     await act(async () => tree!.unmount());

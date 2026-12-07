@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { ViewProps } from 'react-native';
+import { getFlowCustomLocalizationResolver } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
 import { coderFactory } from '@/coders/factory';
 import { shouldEnableMock } from '@/utils';
@@ -20,6 +21,7 @@ import { DEFAULT_PARAMS } from './flow-view-controller';
 import { AdaptyFlowViewMock } from './AdaptyFlowView.mock';
 import { AdaptyFlowViewHost } from './native-components';
 import { sendAppMessageRequest } from './send-app-message';
+import { useFlowLocalizationResolverId } from './use-flow-localization-resolver';
 
 /**
  * Full default params for the embedded component: the shared
@@ -30,7 +32,7 @@ import { sendAppMessageRequest } from './send-app-message';
  * The embedded component opts out of safe-area paddings by default
  * (the imperative FlowViewController defaults to `true`).
  */
-const COMPONENT_DEFAULT_PARAMS: CreateFlowViewParamsInput = {
+const COMPONENT_DEFAULT_PARAMS: typeof DEFAULT_PARAMS = {
   ...DEFAULT_PARAMS,
   android: {
     enableSafeArea: false,
@@ -48,18 +50,25 @@ export type AdaptyFlowViewProps = ViewProps & {
    * @remarks
    * Encoded and serialized to JSON (`flowJson`) before it is handed to the
    * native view. Keep the reference stable across renders (e.g. memoized or
-   * held in state) — a new object identity re-runs the coder and
-   * `JSON.stringify` on every render.
+   * held in state): a new object identity re-runs the coder and
+   * `JSON.stringify`, though an equal result does not remount the view.
    */
   flow: AdaptyFlow;
   /**
-   * Optional parameters for the flow view.
+   * Parameters for the flow view; `preferredLocales` is required (`[]` uses
+   * the flow's default localization).
    *
    * @remarks
-   * Merged with defaults, then encoded and serialized into `flowJson`
-   * alongside `flow`.
+   * Compared by value (functions excluded), so an inline object literal is
+   * fine. Merged with defaults, then encoded and serialized into `flowJson`
+   * alongside `flow`; a change of the result (e.g. another `preferredLocales`
+   * list) remounts the native view and restarts the flow. Swapping the
+   * `customResolver` function does not.
+   *
+   * A malformed `preferredLocales` or `localizationStrategy` (e.g. from
+   * untyped JS) throws `encodingFailed` (2009) during render.
    */
-  params?: CreateFlowViewParamsInput;
+  params: CreateFlowViewParamsInput;
   onCloseButtonPress?: FlowEventHandlers['onCloseButtonPress'];
   onProductSelected?: FlowEventHandlers['onProductSelected'];
   onPurchaseStarted?: FlowEventHandlers['onPurchaseStarted'];
@@ -147,9 +156,15 @@ const AdaptyFlowViewComponent = (
 ) => {
   const reactId = useId();
 
-  // Value-stable key: avoids re-encoding when params is an inline object (wrong usage).
-  const paramsKey = JSON.stringify(params ?? {});
+  // Tracked by value, so an inline params object doesn't re-encode
+  const paramsKey = JSON.stringify(params);
 
+  // Stable while a resolver is set, so a new resolver function keeps the view
+  const resolverId = useFlowLocalizationResolverId(
+    getFlowCustomLocalizationResolver(params.localizationStrategy),
+  );
+
+  // A malformed preferredLocales or localizationStrategy throws `encodingFailed` from the coder
   const flowJson = useMemo(() => {
     const encodedFlow = coderFactory.createFlowCoder().encode(flow);
     const paramsWithDefaults = {
@@ -158,10 +173,10 @@ const AdaptyFlowViewComponent = (
     };
     const encodedParams = coderFactory
       .createUiCreateFlowViewParamsCoder()
-      .encode(paramsWithDefaults);
+      .encode(paramsWithDefaults, { customLocalizationResolverId: resolverId });
     return JSON.stringify({ flow: encodedFlow, ...encodedParams });
-    // params is tracked by value via paramsKey
-  }, [flow, paramsKey]);
+    // params is tracked by value via paramsKey (functions are dropped)
+  }, [flow, paramsKey, resolverId]);
 
   // A new configuration gets a new id: native viewId and host key. Updated
   // during render (not via a ref), so an uncommitted render can't shift seq
@@ -225,7 +240,7 @@ const AdaptyFlowViewComponent = (
  * React component that renders a native flow view.
  *
  * @remarks
- * Accepts a flow object and optional event handler props.
+ * Accepts a flow object, view params and optional event handler props.
  * Under the hood, it creates a native view and subscribes to flow events.
  *
  * The view is embedded in your React tree, so its lifecycle is controlled by
@@ -241,27 +256,42 @@ const AdaptyFlowViewComponent = (
  *   setVisible(false); // unmount to dismiss; return value is ignored here
  * }, []);
  * return visible ? (
- *   <AdaptyFlowView flow={flow} onCloseButtonPress={onCloseButtonPress} />
+ *   <AdaptyFlowView
+ *     flow={flow}
+ *     params={{ preferredLocales: [] }}
+ *     onCloseButtonPress={onCloseButtonPress}
+ *   />
  * ) : null;
  * ```
  *
- * To learn which localization the view was actually rendered with, read
- * `view.locale` in `onAppeared`. It is the localization the view was actually
- * built with, which may differ from the one requested through `params.locale`
- * if it is not available in the flow:
+ * To learn which localization the view was built with, read `view.locale` in
+ * `onAppeared`. It is chosen by `params.localizationStrategy` from the flow's
+ * localizations for `params.preferredLocales`. The built-in resolver falls back
+ * to the flow's default localization when nothing matches or the list is
+ * empty; a `customResolver`, if set, is asked first (also with an empty list)
+ * and may choose any of the flow's localizations. May be absent:
  *
  * ```tsx
  * <AdaptyFlowView
  *   flow={flow}
- *   params={{ locale: 'es' }}
+ *   params={{ preferredLocales: ['es'] }}
  *   onAppeared={view => setUiLocale(view.locale)}
  * />
  * ```
+ *
+ * A `customResolver` is not recommended for this component: native asks it
+ * over the bridge while the view is being built, which delays the first
+ * render (about 1 ms, longer while the JS thread is busy). Prefer a built-in
+ * resolver.
  *
  * Pass a ref to send messages to the flow script, see {@link AdaptyFlowViewRef}.
  *
  * A change of `flow` or `params` (compared by encoded value) is a new view
  * configuration: the native view is remounted with a new view id.
+ * `localizationStrategy.customResolver` is compared by presence only: swapping
+ * the function does not recreate the view (the latest committed one is asked
+ * when the native view is created); adding or removing it does. The resolver
+ * stays registered while a hidden `<Activity>` keeps the native view.
  *
  * @see {@link AdaptyFlowViewProps} for available props
  * @public

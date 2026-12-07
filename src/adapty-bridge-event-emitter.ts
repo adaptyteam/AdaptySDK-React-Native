@@ -1,4 +1,4 @@
-import { EmitterSubscription } from 'react-native';
+import { EventSubscription } from 'react-native';
 import type { GlobalEventIdType, GlobalEventName } from '@adapty/core';
 import { $bridge } from '@/bridge';
 import { Log } from '@/logger';
@@ -38,7 +38,7 @@ export class AdaptyBridgeEventEmitter<Payload> {
   private eventId: GlobalEventIdType;
   private logScope: GlobalEventName;
   private defaultListener?: (payload: Payload) => Promise<unknown> | void;
-  private eventListener: EmitterSubscription | null = null;
+  private eventListener: EventSubscription | null = null;
   private handlers: Set<{ handler: BridgeEventHandler<Payload> }> = new Set();
 
   /**
@@ -96,9 +96,7 @@ export class AdaptyBridgeEventEmitter<Payload> {
    * yields two independently removable entries - and a repeated `remove()` is a
    * no-op by set identity rather than by a counter that could drift.
    */
-  public addListener(
-    handler: BridgeEventHandler<Payload>,
-  ): EmitterSubscription {
+  public addListener(handler: BridgeEventHandler<Payload>): EventSubscription {
     const entry = { handler };
     this.handlers.add(entry);
 
@@ -106,7 +104,7 @@ export class AdaptyBridgeEventEmitter<Payload> {
       remove: () => {
         this.handlers.delete(entry);
       },
-    } as EmitterSubscription;
+    } as EventSubscription;
   }
 
   /**

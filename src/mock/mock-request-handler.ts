@@ -1,4 +1,4 @@
-import { EmitterSubscription } from 'react-native';
+import { EventSubscription } from 'react-native';
 import { LogContext } from '@/logger';
 import type { AdaptyType } from '@/coders/parse';
 import { parseCommonEvent } from '@/coders/parse';
@@ -18,7 +18,7 @@ type EventCallback = (...args: any[]) => void | Promise<void>;
 class SimpleEventEmitter {
   private listeners: Map<string, Set<EventCallback>> = new Map();
 
-  addListener(event: string, callback: EventCallback): EmitterSubscription {
+  addListener(event: string, callback: EventCallback): EventSubscription {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
@@ -28,7 +28,7 @@ class SimpleEventEmitter {
       remove: () => {
         this.listeners.get(event)?.delete(callback);
       },
-    } as EmitterSubscription;
+    } as EventSubscription;
   }
 
   emit(event: string, ...args: any[]): void {
@@ -61,7 +61,7 @@ class SimpleEventEmitter {
 export class MockRequestHandler<Method extends string, Params extends string> {
   private store: MockStore;
   private emitter: SimpleEventEmitter;
-  private listeners: Set<EmitterSubscription>;
+  private listeners: Set<EventSubscription>;
 
   constructor(config: AdaptyMockConfig = {}) {
     this.store = new MockStore(config);
@@ -241,6 +241,7 @@ export class MockRequestHandler<Method extends string, Params extends string> {
           result = 'primary';
           break;
         case 'flow_view_did_answer_permission':
+        case 'flow_view_did_answer_localization':
           result = undefined; // void
           break;
 
@@ -262,7 +263,7 @@ export class MockRequestHandler<Method extends string, Params extends string> {
   addRawEventListener<
     Event extends string,
     Cb extends (event: any) => void | Promise<void>,
-  >(event: Event, cb: Cb): EmitterSubscription {
+  >(event: Event, cb: Cb): EventSubscription {
     const subscription = this.emitter.addListener(event, cb);
     this.listeners.add(subscription);
     return subscription;
@@ -274,7 +275,7 @@ export class MockRequestHandler<Method extends string, Params extends string> {
   addEventListener<Event extends string, CallbackData>(
     event: Event,
     cb: (this: { rawValue: any }, data: CallbackData) => void | Promise<void>,
-  ): EmitterSubscription {
+  ): EventSubscription {
     const consumeNativeCallback = (...data: string[]) => {
       const ctx = new LogContext();
 
@@ -317,9 +318,16 @@ export class MockRequestHandler<Method extends string, Params extends string> {
   /**
    * Remove all event listeners
    */
-  removeAllEventListeners(): void {
-    this.listeners.forEach(listener => listener.remove());
-    this.listeners.clear();
-    this.emitter.removeAllListeners();
+  removeAllEventListeners(keep: readonly EventSubscription[] = []): void {
+    [...this.listeners]
+      .filter(listener => !keep.includes(listener))
+      .forEach(listener => {
+        listener.remove();
+        this.listeners.delete(listener);
+      });
+    // Full teardown also drops untracked listeners
+    if (keep.length === 0) {
+      this.emitter.removeAllListeners();
+    }
   }
 }

@@ -45,7 +45,7 @@ export async function createFlowViewController(): Promise<{
 }> {
   const adapty = await createAdaptyInstance();
   const flow = await adapty.getFlow('test_placement');
-  const view = await createFlowView(flow);
+  const view = await createFlowView(flow, { preferredLocales: [] });
 
   return { adapty, view, flow };
 }

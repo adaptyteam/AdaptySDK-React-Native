@@ -94,8 +94,16 @@ describe('AdaptyFlowView - flow_view_did_receive_error', () => {
 
     await render(
       <>
-        <AdaptyFlowView flow={flow} onError={onErrorA} />
-        <AdaptyFlowView flow={flow} onError={onErrorB} />
+        <AdaptyFlowView
+          flow={flow}
+          params={{ preferredLocales: [] }}
+          onError={onErrorA}
+        />
+        <AdaptyFlowView
+          flow={flow}
+          params={{ preferredLocales: [] }}
+          onError={onErrorB}
+        />
       </>,
     );
 
@@ -122,13 +130,19 @@ describe('AdaptyFlowView - flow_view_did_receive_error', () => {
   it('ignores an error for the previous configuration after a params change', async () => {
     const onError = jest.fn().mockReturnValue(true);
 
-    await render(<AdaptyFlowView flow={flow} onError={onError} />);
+    await render(
+      <AdaptyFlowView
+        flow={flow}
+        params={{ preferredLocales: [] }}
+        onError={onError}
+      />,
+    );
     const [oldViewId] = hostViewIds();
 
     await render(
       <AdaptyFlowView
         flow={flow}
-        params={{ customLayoutId: 'other' }}
+        params={{ preferredLocales: [], customLayoutId: 'other' }}
         onError={onError}
       />,
     );

@@ -17,8 +17,13 @@ import { MethodName } from '@/types/bridge';
 import { $bridge } from '@/bridge';
 import { AdaptyType } from '@/coders/parse';
 import { Req } from '@/types/schema';
+import { flowLocalizationRegistry } from './flow-localization';
+import { getFlowCustomLocalizationResolver } from '@adapty/core';
 
-export const DEFAULT_PARAMS: CreateFlowViewParamsInput = {
+export const DEFAULT_PARAMS: Omit<
+  CreateFlowViewParamsInput,
+  'preferredLocales'
+> = {
   prefetchProducts: true,
   loadTimeoutMs: 5000,
   android: {
@@ -58,20 +63,37 @@ export class FlowViewController {
       ...params,
     };
 
-    const data: Req['AdaptyUICreateFlowView.Request'] = {
-      method: methodKey,
-      flow: flowCoder.encode(flow),
-      ...paramsCoder.encode(paramsWithDefaults),
-    };
-    const body = JSON.stringify(data);
-
-    const result = await view.handle<AdaptyUiView>(
-      methodKey,
-      body,
-      'AdaptyUiView',
-      ctx,
-      log,
+    // Native asks the resolver only while the view is being created
+    const customResolver = getFlowCustomLocalizationResolver(
+      paramsWithDefaults.localizationStrategy,
     );
+    const customLocalizationResolverId = customResolver
+      ? flowLocalizationRegistry.register(customResolver)
+      : undefined;
+
+    let result: AdaptyUiView;
+    try {
+      const data: Req['AdaptyUICreateFlowView.Request'] = {
+        method: methodKey,
+        flow: flowCoder.encode(flow),
+        ...paramsCoder.encode(paramsWithDefaults, {
+          customLocalizationResolverId,
+        }),
+      };
+      const body = JSON.stringify(data);
+
+      result = await view.handle<AdaptyUiView>(
+        methodKey,
+        body,
+        'AdaptyUiView',
+        ctx,
+        log,
+      );
+    } finally {
+      if (customLocalizationResolverId) {
+        flowLocalizationRegistry.unregister(customLocalizationResolverId);
+      }
+    }
 
     view.id = result.id;
     view.locale = result.locale;
@@ -86,10 +108,15 @@ export class FlowViewController {
   private viewEmitter: FlowViewEmitter | null = null;
 
   /**
-   * The localization the view was actually built with.
+   * The localization the view was built with.
    *
    * @remarks
-   * May differ from the requested localization if it is not available in the flow.
+   * Chosen by {@link CreateFlowViewParamsInput.localizationStrategy} from the
+   * flow's localizations for {@link CreateFlowViewParamsInput.preferredLocales}.
+   * The built-in resolver falls back to the flow's default localization when
+   * nothing matches or the list is empty; a `customResolver`, if set, is asked
+   * first (also with an empty list) and may choose any of the flow's
+   * localizations. May be absent.
    */
   public locale?: string;
 
@@ -240,7 +267,7 @@ export class FlowViewController {
    *
    * @example
    * ```ts
-   * const view = await createFlowView(flow);
+   * const view = await createFlowView(flow, { preferredLocales: [] });
    * await view.present();
    * await view.dismiss({ destroy: false });
    * // ... later
