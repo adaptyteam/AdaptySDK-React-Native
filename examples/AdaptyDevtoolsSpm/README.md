@@ -1,12 +1,12 @@
 # AdaptyDevtoolsSpm
 
 The same devtools UI as [`examples/AdaptyDevtools`](../AdaptyDevtools), but the iOS project is
-integrated through React Native's **experimental Swift Package Manager support**
-(`npx react-native spm`, RN 0.87+) instead of CocoaPods.
+integrated through React Native's **[Swift Package Manager support](https://reactnative.dev/blog/2026/12/09/react-native-0.89#swift-package-manager-default-for-new-projects)**
+(`npx react-native spm`, RN 0.87+, the default for new apps since 0.89) instead of CocoaPods.
 
 > **`src/` is generated — do not edit it here.** Its contents are mirrored from
 > `examples/AdaptyDevtools/src`, the single source of truth for the UI. See
-> [UI sources](#ui-sources) below.
+> [JS sources](#js-sources) below.
 
 It exists to exercise the SwiftPM path of `react-native-adapty` — the repo's root
 [`Package.swift`](../../Package.swift) — which CocoaPods never reads.
@@ -53,9 +53,7 @@ So there is one copy of the devtools UI to maintain, not two.
 
 - **Edit `examples/AdaptyDevtools/src`**, then run `yarn sync-src` here. Editing `src/` in this app
   is pointless: `--delete` wipes anything that is not upstream on the next sync.
-- Keep upstream changes portable across both apps. RN 0.87 is stricter than the RN version
-  `AdaptyDevtools` runs — e.g. `StatusBar`'s Android-only `backgroundColor` prop is gone in 0.87, so
-  it was removed upstream rather than patched here.
+- Keep shared UI changes compatible with both examples.
 - The sync runs automatically from `postinstall` and `prestart`. It is also an explicit step in the
   `build-ios-spm` and Kids Mode CI jobs, because those skip `yarn install` on a `node_modules` cache
   hit and would otherwise build against an empty `src/`.

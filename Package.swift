@@ -3,8 +3,8 @@ import PackageDescription
 
 // Swift Package Manager manifest for react-native-adapty.
 //
-// It is consumed by React Native's experimental SwiftPM integration (RN 0.87+,
-// `npx react-native spm`). The autolinker detects this hand-written manifest,
+// It is consumed by React Native's SwiftPM integration (RN 0.87+, `npx react-native spm`;
+// the default for new apps since RN 0.89). The autolinker detects this hand-written manifest,
 // skips scaffolding one from the podspec, and references this directory through
 // `ios/build/generated/autolinking/libs/ReactNativeAdapty` — a symlink whose
 // depth is what the relative React package path below is resolved against.
@@ -16,9 +16,8 @@ import PackageDescription
 // the podspec ("react-native-adapty-sdk"), so package.json pins it; RN 0.87
 // derived it from the npm name, which gives the same "ReactNativeAdapty".
 //
-// CocoaPods remains the default integration path; see
-// react-native-adapty-sdk.podspec. Keep the AdaptySDK-iOS requirement below in sync
-// with the `spm_dependency` requirement declared there.
+// CocoaPods apps use react-native-adapty-sdk.podspec instead. Keep the AdaptySDK-iOS
+// requirement below in sync with the `spm_dependency` requirement declared there.
 
 let package = Package(
     name: "ReactNativeAdapty",
