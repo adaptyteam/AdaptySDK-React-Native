@@ -20,6 +20,12 @@ interface Props {
   placementId?: string;
 }
 
+const countFlowProductIds = (flow: AdaptyFlow): number =>
+  flow.paywalls.reduce(
+    (count, paywall) => count + paywall.productIdentifiers.length,
+    0,
+  );
+
 export const FlowSection: React.FC<Props> = ({ placementId }) => {
   const [flow, setFlow] = useState<AdaptyFlow | null>(null);
   const [products, setProducts] = useState<AdaptyPaywallProduct[]>([]);
@@ -76,6 +82,15 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
   };
 
   const loadProducts = async (flow_: AdaptyFlow) => {
+    // The SDK rejects an empty product ID set with noProductIDsFound (#1000)
+    if (countFlowProductIds(flow_) === 0) {
+      console.log(
+        '[ADAPTY] Flow has no products, skipping getPaywallProducts:',
+        flow_.name,
+      );
+      return;
+    }
+
     try {
       const products_ = await adapty.getPaywallProducts(flow_);
       setProducts(products_);
@@ -308,6 +323,11 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
         <LineParam
           label="Paywalls Count"
           value={flow.paywalls.length.toString()}
+          bordered
+        />
+        <LineParam
+          label="Product IDs in Flow"
+          value={countFlowProductIds(flow).toString()}
           bordered
         />
         <LineParam
