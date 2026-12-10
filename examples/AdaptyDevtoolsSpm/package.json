@@ -20,7 +20,7 @@
     "prettier:check": "prettier --check \"src/**/*.{ts,tsx}\"",
     "kids-mode:enable": "adapty-spm-kids-mode enable",
     "kids-mode:disable": "adapty-spm-kids-mode disable",
-    "postinstall": "yarn sync-src && patch-package"
+    "postinstall": "yarn sync-src"
   },
   "dependencies": {
     "@react-native/new-app-screen": "0.89.0",
@@ -28,8 +28,8 @@
     "@react-navigation/native-stack": "7.18.10",
     "react": "19.3.0",
     "react-native": "0.89.0",
-    "react-native-safe-area-context": "5.9.1",
-    "react-native-screens": "4.27.0",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-screens": "4.31.0",
     "react-native-adapty": "latest"
   },
   "devDependencies": {
@@ -44,8 +44,6 @@
     "@react-native/typescript-config": "0.89.0",
     "@types/react": "^19.2.0",
     "eslint": "^8.19.0",
-    "patch-package": "^8.0.1",
-    "postinstall-postinstall": "^2.1.0",
     "prettier": "2.8.8",
     "typescript": "^6.0.3",
     "react-native-asset": "^2.1.1",

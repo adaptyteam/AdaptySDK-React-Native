@@ -71,11 +71,10 @@ jobs:
       id: cache-example-node-modules
       with:
         path: examples/AdaptyDevtoolsSpm/node_modules
-        key: example-spm-node-modules-${{ runner.os }}-${{ hashFiles('examples/AdaptyDevtoolsSpm/yarn.lock', 'examples/AdaptyDevtoolsSpm/patches/*.patch') }}
+        key: example-spm-node-modules-${{ runner.os }}-${{ hashFiles('examples/AdaptyDevtoolsSpm/yarn.lock') }}
         restore-keys: |
           example-spm-node-modules-${{ runner.os }}-
 
-    # `yarn install` runs postinstall -> patch-package, restoring the scaffolded manifests.
     - name: Install example app dependencies
       if: steps.cache-example-node-modules.outputs.cache-hit != 'true'
       run: |
