@@ -32,6 +32,17 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
 
     setIsLoading(true);
     try {
+      const flow_ = await loadFlow();
+      if (flow_) {
+        await loadProducts(flow_);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadFlow = async (): Promise<AdaptyFlow | null> => {
+    try {
       const effectivePlacementId = placementId || readPlacementId();
 
       console.log(
@@ -45,15 +56,13 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
 
       const flow_ = await adapty.getFlow(effectivePlacementId, params);
       setFlow(flow_);
+      // Products of a previously loaded flow must not linger
+      setProducts([]);
 
-      // Log flow show event
       await adapty.logShowFlow(flow_);
 
-      // Fetch products
-      const products_ = await adapty.getPaywallProducts(flow_);
-      setProducts(products_);
-
       console.log('[ADAPTY] Flow loaded successfully:', flow_.name);
+      return flow_;
     } catch (error: any) {
       console.log('[ADAPTY] Error getting flow:', error.message);
       if (error instanceof AdaptyError) {
@@ -62,8 +71,24 @@ export const FlowSection: React.FC<Props> = ({ placementId }) => {
           error.localizedDescription,
         );
       }
-    } finally {
-      setIsLoading(false);
+      return null;
+    }
+  };
+
+  const loadProducts = async (flow_: AdaptyFlow) => {
+    try {
+      const products_ = await adapty.getPaywallProducts(flow_);
+      setProducts(products_);
+      console.log('[ADAPTY] Flow products loaded:', products_.length);
+    } catch (error: any) {
+      // The flow itself is loaded and can still be presented
+      console.log('[ADAPTY] Error getting flow products:', error.message);
+      if (error instanceof AdaptyError) {
+        Alert.alert(
+          `Error fetching flow products #${error.adaptyCode}`,
+          `Flow "${flow_.name}" is loaded, its products are not.\n\n${error.localizedDescription}`,
+        );
+      }
     }
   };
 
