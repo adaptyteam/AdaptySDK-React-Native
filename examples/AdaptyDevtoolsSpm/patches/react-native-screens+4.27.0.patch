@@ -1,13 +1,13 @@
 diff --git a/node_modules/react-native-screens/Package.swift b/node_modules/react-native-screens/Package.swift
 new file mode 100644
-index 0000000..882142e
+index 0000000..01a8140
 --- /dev/null
 +++ b/node_modules/react-native-screens/Package.swift
 @@ -0,0 +1,247 @@
 +// swift-tools-version: 6.0
 +// AUTO-SCAFFOLDED by react-native spm scaffold — safe to edit & commit via patch-package.
 +// AUTO-SCAFFOLDED-VERSION: 22
-+// Cache slot: 0.89.0-rc.3/dual-flavor
++// Cache slot: 0.89.0/dual-flavor
 +// Edit the contents below if needed and re-run `npx patch-package <dep-name>`
 +// to persist across `npm install`. To regenerate from the podspec, remove
 +// this file (or just this marker) and re-run `npx react-native spm scaffold`.
