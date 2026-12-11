@@ -307,6 +307,45 @@ describe('verifyIos', () => {
     expect(failures[0]).toContain('AdaptySDK-iOS is not pinned');
   });
 
+  test('pods-spm-static: classes in the app executable and a pinned AdaptySDK-iOS pass', () => {
+    const { appDir, productsDir } = layout();
+    put(
+      appDir,
+      `ios/${appName}.xcworkspace/xcshareddata/swiftpm/Package.resolved`,
+      '{"pins":[{"identity":"adaptysdk-ios"}],"version":3}',
+    );
+    const exec = jest.fn(() => NM_ALL);
+    expect(
+      verifyIos(
+        { appDir, mode: 'pods-spm-static', productsDir, appName },
+        exec,
+      ),
+    ).toEqual([]);
+    expect(exec).toHaveBeenCalledWith('nm', [
+      path.join(productsDir, `${appName}.app`, appName),
+    ]);
+  });
+
+  test('pods-spm-static: an embedded framework and a missing pin are failures', () => {
+    const { appDir, productsDir } = layout();
+    const fw = path.join(
+      productsDir,
+      `${appName}.app/Frameworks/react_native_adapty_sdk.framework`,
+    );
+    put(productsDir, path.relative(productsDir, path.join(fw, 'x')), 'fw');
+    const failures = verifyIos(
+      { appDir, mode: 'pods-spm-static', productsDir, appName },
+      () => NM_ALL,
+    );
+    expect(failures).toEqual([
+      `${fw} is embedded, expected a static library`,
+      `no Package.resolved under ${path.join(
+        appDir,
+        'ios',
+      )} (excluding Pods/ and build/)`,
+    ]);
+  });
+
   test('pods: a failing nm and a missing spec repo are failures', () => {
     const { appDir, productsDir } = layout();
     put(

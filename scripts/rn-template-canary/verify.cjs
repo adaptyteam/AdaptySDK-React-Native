@@ -208,6 +208,20 @@ function verifyPodsSpm({ appDir, appDot, executable }, exec, failures) {
   } else {
     failures.push(`binary not found: ${executable}`);
   }
+  checkAdaptyIosPinned(appDir, failures);
+}
+
+// spm_dependency without use_frameworks!: the pod is a static library linked into the app
+function verifyPodsSpmStatic({ appDir, appDot, executable }, exec, failures) {
+  const fw = path.join(appDot, 'Frameworks', `${FRAMEWORK}.framework`);
+  if (fs.existsSync(fw)) {
+    failures.push(`${fw} is embedded, expected a static library`);
+  }
+  checkClasses(executable, exec, failures);
+  checkAdaptyIosPinned(appDir, failures);
+}
+
+function checkAdaptyIosPinned(appDir, failures) {
   const iosDir = path.join(appDir, 'ios');
   const resolved = findPackageResolved(iosDir);
   if (!resolved.length) {
@@ -260,6 +274,7 @@ function verifySpm({ appDir, appName, executable }, exec, failures) {
 
 const IOS_CHECKS = {
   'pods-spm': verifyPodsSpm,
+  'pods-spm-static': verifyPodsSpmStatic,
   pods: verifyPods,
   spm: verifySpm,
 };
