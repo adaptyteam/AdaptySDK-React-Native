@@ -12,6 +12,7 @@ const {
   specRepoPods,
   resolvedHasAdaptyIos,
   pbxprojIsPureSpm,
+  pbxprojTargetProductType,
   packageListRegistersAdapty,
   keptUnrenamed,
   verifyIos,
@@ -68,6 +69,33 @@ describe('specRepoPods', () => {
     expect(specRepoPods(lock, 'https://example.com/specs.git')).toEqual([]);
     expect(specRepoPods('PODS:\n  - A\n', 'trunk')).toEqual([]);
   });
+});
+
+describe('pbxprojTargetProductType', () => {
+  const pbx = [
+    '\t\tAAA /* RNScreens */ = {',
+    '\t\t\tisa = PBXNativeTarget;',
+    '\t\t\tname = RNScreens;',
+    '\t\t\tproductType = "com.apple.product-type.framework";',
+    '\t\t};',
+    '\t\tBBB /* react-native-adapty-sdk */ = {',
+    '\t\t\tisa = PBXNativeTarget;',
+    '\t\t\tname = "react-native-adapty-sdk";',
+    '\t\t\tproductType = "com.apple.product-type.library.static";',
+    '\t\t};',
+  ].join('\n');
+
+  test('reads the productType of the named target, quoted or not', () => {
+    expect(pbxprojTargetProductType(pbx, 'react-native-adapty-sdk')).toBe(
+      'com.apple.product-type.library.static',
+    );
+    expect(pbxprojTargetProductType(pbx, 'RNScreens')).toBe(
+      'com.apple.product-type.framework',
+    );
+  });
+
+  test('an unknown target yields null', () =>
+    expect(pbxprojTargetProductType(pbx, 'react-native')).toBeNull());
 });
 
 describe('resolvedHasAdaptyIos', () => {
@@ -305,6 +333,81 @@ describe('verifyIos', () => {
     );
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain('AdaptySDK-iOS is not pinned');
+  });
+
+  const podsPbx = (productType = 'com.apple.product-type.library.static') =>
+    [
+      '\t\tAAA /* react-native-adapty-sdk */ = {',
+      '\t\t\tisa = PBXNativeTarget;',
+      '\t\t\tname = "react-native-adapty-sdk";',
+      `\t\t\tproductType = "${productType}";`,
+      '\t\t};',
+      '',
+    ].join('\n');
+
+  function podsSpmStaticProject(appDir, productType) {
+    put(
+      appDir,
+      'ios/Pods/Pods.xcodeproj/project.pbxproj',
+      podsPbx(productType),
+    );
+    put(
+      appDir,
+      `ios/${appName}.xcworkspace/xcshareddata/swiftpm/Package.resolved`,
+      '{"pins":[{"identity":"adaptysdk-ios"}],"version":3}',
+    );
+  }
+
+  test('pods-spm-static: a static-library pod, app classes and a pin pass', () => {
+    const { appDir, productsDir } = layout();
+    podsSpmStaticProject(appDir);
+    const exec = jest.fn(() => NM_ALL);
+    expect(
+      verifyIos(
+        { appDir, mode: 'pods-spm-static', productsDir, appName },
+        exec,
+      ),
+    ).toEqual([]);
+    expect(exec).toHaveBeenCalledWith('nm', [
+      path.join(productsDir, `${appName}.app`, appName),
+    ]);
+  });
+
+  test('pods-spm-static: a static framework target fails even with classes and a pin', () => {
+    const { appDir, productsDir } = layout();
+    podsSpmStaticProject(appDir, 'com.apple.product-type.framework');
+    const failures = verifyIos(
+      { appDir, mode: 'pods-spm-static', productsDir, appName },
+      () => NM_ALL,
+    );
+    expect(failures).toEqual([
+      `${path.join(
+        appDir,
+        'ios/Pods/Pods.xcodeproj/project.pbxproj',
+      )}: react-native-adapty-sdk target is com.apple.product-type.framework, expected com.apple.product-type.library.static`,
+    ]);
+  });
+
+  test('pods-spm-static: a missing Pods project, an embedded framework and a missing pin are failures', () => {
+    const { appDir, productsDir } = layout();
+    const fw = path.join(
+      productsDir,
+      `${appName}.app/Frameworks/react_native_adapty_sdk.framework`,
+    );
+    put(productsDir, path.relative(productsDir, path.join(fw, 'x')), 'fw');
+    const failures = verifyIos(
+      { appDir, mode: 'pods-spm-static', productsDir, appName },
+      () => NM_ALL,
+    );
+    expect(failures).toHaveLength(3);
+    expect(failures[0]).toContain('Pods.xcodeproj/project.pbxproj');
+    expect(failures[1]).toBe(`${fw} is embedded, expected a static library`);
+    expect(failures[2]).toBe(
+      `no Package.resolved under ${path.join(
+        appDir,
+        'ios',
+      )} (excluding Pods/ and build/)`,
+    );
   });
 
   test('pods: a failing nm and a missing spec repo are failures', () => {

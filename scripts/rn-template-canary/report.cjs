@@ -40,6 +40,13 @@ const ROWS = [
     jobTag: 'xcode-26, debug',
     variants: ['adapty'],
   },
+  // Its control would be the pods control build: the same untouched template
+  {
+    platform: 'ios',
+    mode: 'pods-spm-static',
+    label: null,
+    variants: ['adapty'],
+  },
   { platform: 'ios', mode: 'pods', label: null, variants: PAIR },
   { platform: 'ios', mode: 'spm', label: null, variants: PAIR },
   { platform: 'ios', mode: 'spm', label: 'xcode-26', variants: PAIR },

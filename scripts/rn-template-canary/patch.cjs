@@ -2,7 +2,8 @@
 
 // Anchor-based edits of a freshly scaffolded RN template app, per canary mode.
 
-const MODES = ['pods-spm', 'pods', 'spm', 'android'];
+// pods-spm-static keeps the template Podfile: no use_frameworks!, so pods are static libraries
+const MODES = ['pods-spm', 'pods-spm-static', 'pods', 'spm', 'android'];
 
 class TemplateDriftError extends Error {
   constructor(file, detail) {
