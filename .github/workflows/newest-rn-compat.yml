@@ -4,8 +4,8 @@ name: Newest RN Compatibility
 # up in each iOS install mode (CocoaPods + SPM with dynamic frameworks and with the template's
 # static libraries, CocoaPods only, pure SPM) and on Android? The example apps are pinned and
 # hand-made, so they cannot see a template change coming. Each mode also builds a control app
-# without Adapty (pods-spm-static shares the pods one): a failing control means RN / toolchain is
-# broken, not the SDK. All patching and checks live in scripts/rn-template-canary/cli.cjs
+# without Adapty, except pods-spm-static: the pods control builds the same untouched template. A
+# failing control means RN / toolchain is broken, not the SDK. All patching and checks live in scripts/rn-template-canary/cli.cjs
 # (runnable locally); this file only drives it. Cron runs on `master`; `workflow_dispatch` is
 # offered only once this file is on `master` (`gh workflow run newest-rn-compat.yml --ref <branch>`).
 # Deliberately cold: no caches anywhere.

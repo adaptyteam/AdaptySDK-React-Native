@@ -803,6 +803,20 @@ describe('renderSummary', () => {
       expect(c[5]).toBe('green');
     });
 
+    test('its report never fills the pods or pods-spm rows', () => {
+      const md = renderSummary({
+        ...base,
+        reports: [report({ mode: 'pods-spm-static', variant: 'adapty' })],
+        jobs: [job],
+      });
+      for (const target of ['ios/pods', 'ios/pods-spm']) {
+        const c = cells(row(md, target));
+        expect(c[3]).toBe('no report (not found)');
+        expect(c[4]).toBe('no report (not found)');
+      }
+      expect(cells(row(md, TITLE))[4]).toBe('ok');
+    });
+
     test('the pods pair never fills it', () => {
       const md = renderSummary({ ...base, reports: allReports() });
       const c = cells(row(md, TITLE));
