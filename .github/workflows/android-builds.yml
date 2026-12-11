@@ -108,12 +108,23 @@ jobs:
     # only at runtime in a customer's release app — so read R8's own reports. The pattern needs
     # the trailing dot in `com.adapty.`: without it the example's own package matches, and its
     # legitimately stripped BuildConfig/R classes would report a false failure.
+    # proguard-android-optimize.txt (the only default AGP 9 accepts) adds two kinds of noise that
+    # are not SDK code being stripped, so both are filtered out:
+    # - $$ExternalSynthetic*/$$InternalSynthetic* classes: R8's own desugared lambdas, API
+    #   outlines and backports. Keep rules never match them; R8 merges and renames them freely.
+    # - a removed <clinit> that only stored constants (Compose's $stable): R8 folds the value into
+    #   the dex static field and drops the initializer.
     - name: Verify R8 kept the Adapty classes
       run: |
         cd examples/AdaptyDevtools/android/app/build/outputs/mapping/release
+        SYNTH='\$\$(External|Internal)Synthetic'
         KEPT=$(grep -c '^com\.adapty\.' mapping.txt || true)
-        RENAMED=$(grep '^com\.adapty\.' mapping.txt | grep -vc ' -> com\.adapty\.' || true)
-        REMOVED=$(grep -c '^com\.adapty\.' usage.txt || true)
+        RENAMED_LIST=$(grep '^com\.adapty\.' mapping.txt | grep -Ev "$SYNTH" | grep -v ' -> com\.adapty\.' || true)
+        # usage.txt: a bare line is a removed class; "Class:" + indented lines are removed members.
+        REMOVED_LIST=$(awk '/^[^ ]/ { c = $0; if (c !~ /:$/) print c; next } c ~ /:$/ && $0 !~ /<clinit>\(\)/ { print c $0 }' usage.txt \
+          | grep '^com\.adapty\.' | grep -Ev "$SYNTH" || true)
+        RENAMED=$(printf '%s' "$RENAMED_LIST" | grep -c . || true)
+        REMOVED=$(printf '%s' "$REMOVED_LIST" | grep -c . || true)
         BILLING=$(grep -c '^com\.android\.billingclient\.' mapping.txt || true)
         echo "com.adapty.* in mapping: $KEPT (renamed: $RENAMED, removed: $REMOVED)"
         echo "com.android.billingclient.* in mapping: $BILLING"
@@ -124,11 +135,11 @@ jobs:
         fi
         if [ "$RENAMED" -ne 0 ]; then
           echo "FATAL: R8 renamed $RENAMED com.adapty.* entries — the keep rules did not reach it." >&2
-          grep '^com\.adapty\.' mapping.txt | grep -v ' -> com\.adapty\.' | head -20 >&2
+          printf '%s\n' "$RENAMED_LIST" | head -20 >&2
           exit 1
         fi
         if [ "$REMOVED" -ne 0 ]; then
           echo "FATAL: R8 stripped $REMOVED com.adapty.* entries." >&2
-          grep '^com\.adapty\.' usage.txt | head -20 >&2
+          printf '%s\n' "$REMOVED_LIST" | head -20 >&2
           exit 1
         fi

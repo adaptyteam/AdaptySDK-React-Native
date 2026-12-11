@@ -71,11 +71,10 @@ jobs:
       id: cache-example-node-modules
       with:
         path: examples/AdaptyDevtoolsSpm/node_modules
-        key: example-spm-node-modules-${{ runner.os }}-${{ hashFiles('examples/AdaptyDevtoolsSpm/yarn.lock', 'examples/AdaptyDevtoolsSpm/patches/*.patch') }}
+        key: example-spm-node-modules-${{ runner.os }}-${{ hashFiles('examples/AdaptyDevtoolsSpm/yarn.lock') }}
         restore-keys: |
           example-spm-node-modules-${{ runner.os }}-
 
-    # `yarn install` runs postinstall -> patch-package, restoring the scaffolded manifests.
     - name: Install example app dependencies
       if: steps.cache-example-node-modules.outputs.cache-hit != 'true'
       run: |
@@ -305,9 +304,9 @@ jobs:
     # Release only: a Debug executable holds no classes, they live in its .debug.dylib.
     - name: Verify the Fabric component classes are linked
       run: |
-        BIN=$HOME/Library/Developer/Xcode/DerivedData/Build/Products/Release-iphoneos/AdaptyRnSdkExample.app/Frameworks/react_native_adapty_sdk.framework/react_native_adapty_sdk
+        BIN=$HOME/Library/Developer/Xcode/DerivedData/Build/Products/Release-iphoneos/AdaptyRnSdkExample.app/AdaptyRnSdkExample
         if [ ! -f "$BIN" ]; then
-          echo "FATAL: $BIN not found — the Release build produced no react-native-adapty framework (dynamic linkage)." >&2
+          echo "FATAL: $BIN not found — the Release build produced no app executable (static linkage)." >&2
           exit 1
         fi
         if ! NM_OUT=$(nm "$BIN"); then

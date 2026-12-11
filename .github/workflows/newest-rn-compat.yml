@@ -122,6 +122,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3   # + android (debug, macos) = at most 4 macOS runners per run
       matrix:
         # Explicit list: the order is deliberate, it keeps each mode's jobs together in the job list.
         # `label`: the summary row (report --label) and artifact suffix; none for the base jobs

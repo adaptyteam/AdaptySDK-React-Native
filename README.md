@@ -79,33 +79,42 @@ Read the [documentation](https://adapty.io/docs/sdk-installation-reactnative?utm
 > This is a required step. Pick one of the installation modes below.
 
 <details>
-<summary><b>CocoaPods + SPM (default)</b></summary>
+<summary><b>CocoaPods + SwiftPM (default for CocoaPods apps)</b></summary>
 
 The native `Adapty` iOS SDK is pulled through Swift Package Manager by the `spm_dependency` podspec helper, which requires:
 
 - **React Native ≥ 0.75** — earlier versions don't ship the `spm_dependency` helper.
-- **Dynamic frameworks** — your `ios/Podfile` must declare:
+- **Dynamic frameworks (React Native 0.75–0.88 only)** — your `ios/Podfile` must declare:
 
   ```ruby
   use_frameworks! :linkage => :dynamic
   ```
 
-  Expo — add the `expo-build-properties` plugin, then run `npx expo prebuild --clean`:
+  Expo (SDK < 59) — add the `expo-build-properties` plugin, then run `npx expo prebuild --clean`, or `npx expo prebuild` if you maintain `ios/` manually:
 
   ```json
   ["expo-build-properties", { "ios": { "useFrameworks": "dynamic" } }]
   ```
 
-If you currently use the default static linkage you'll need to switch — be aware this can conflict with libraries that don't yet support modular headers (see the [Callstack write-up](https://www.callstack.com/blog/integrating-swift-package-manager-with-react-native-libraries)).
+  Before 0.89, `spm_dependency` breaks static builds of this pod, so if you use the default static linkage you'll need to switch — be aware this can conflict with libraries that don't yet support modular headers (see the [Callstack write-up](https://www.callstack.com/blog/integrating-swift-package-manager-with-react-native-libraries)).
+
+On React Native 0.89+ (Expo SDK 59+) any linkage works: static libraries, static frameworks or dynamic frameworks. With a non-dynamic linkage, `pod install` still prints React Native's generic `[SPM] WARNING!!! ... with static linking` message; it is safe to ignore unless another pod or your app target also adds the Adapty Swift packages.
 
 </details>
 
 <details>
-<summary><b>CocoaPods without SPM (opt-in)</b></summary>
+<summary><b>SwiftPM (React Native ≥ 0.87)</b></summary>
 
-Adapty iOS SDK comes from the public [Adapty spec repo](https://github.com/adaptyteam/AdaptySDK-CocoaPods-Specs). Dynamic frameworks aren't required (useful for static linkage setups).
+You can switch from CocoaPods to React Native's [Swift Package Manager integration](https://reactnative.dev/blog/2026/12/09/react-native-0.89#swift-package-manager-default-for-new-projects), which new apps created with the Community CLI use by default since React Native 0.89. This is configured in the app; no configuration on the Adapty SDK side is required.
 
-It requires the Adapty Podfile helpers in `ios/Podfile` and call `adapty_disable_spm!` in the app target **before** `use_native_modules!`:
+</details>
+
+<details>
+<summary><b>CocoaPods without SwiftPM (opt-in for CocoaPods apps)</b></summary>
+
+This mode installs the native Adapty SDK as pods from the public [Adapty spec repo](https://github.com/adaptyteam/AdaptySDK-CocoaPods-Specs). Use it if your CocoaPods app needs static linkage on React Native 0.75–0.88, or if you want to keep all iOS dependencies in CocoaPods. CocoaPods + SwiftPM also supports static linkage starting with React Native 0.89.
+
+In `ios/Podfile`, load the Adapty Podfile helpers and call `adapty_disable_spm!` in the app target **before** `use_native_modules!`:
 
 ```ruby
 require Pod::Executable.execute_command('node', ['-p',
@@ -126,13 +135,6 @@ Expo — enable the config plugin option, then run `npx expo prebuild`:
 ```json
 ["react-native-adapty", { "iosDisableSPM": true }]
 ```
-
-</details>
-
-<details>
-<summary><b>Pure SPM (opt-in, React Native ≥ 0.87)</b></summary>
-
-You can drop CocoaPods entirely and use React Native's [experimental SwiftPM integration](https://reactnative.dev/blog/2026/08/11/react-native-0.87#experimental-swift-package-manager-support-for-ios). `react-native-adapty` ships a `Package.swift`.
 
 </details>
 
