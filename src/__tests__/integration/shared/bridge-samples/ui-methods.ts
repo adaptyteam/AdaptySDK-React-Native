@@ -51,6 +51,15 @@ export const ADAPTY_UI_CREATE_FLOW_VIEW_REQUEST: components['requests']['AdaptyU
   };
 
 /**
+ * AdaptyUICreateFlowView.Request with a start payload
+ */
+export const ADAPTY_UI_CREATE_FLOW_VIEW_REQUEST_WITH_START_PAYLOAD: components['requests']['AdaptyUICreateFlowView.Request'] =
+  {
+    ...ADAPTY_UI_CREATE_FLOW_VIEW_REQUEST,
+    start_payload: { userName: 'Ann' },
+  };
+
+/**
  * AdaptyUICreateFlowView.Response
  */
 export const ADAPTY_UI_CREATE_FLOW_VIEW_RESPONSE: components['requests']['AdaptyUICreateFlowView.Response'] =

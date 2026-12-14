@@ -56,3 +56,33 @@ export const UPDATE_REFUND_PREFERENCE_RESPONSE_SUCCESS: components['requests']['
   {
     success: true,
   };
+
+/**
+ * GetServerRefundSaverSettings request (iOS only)
+ */
+export const GET_SERVER_REFUND_SAVER_SETTINGS_REQUEST: components['requests']['GetServerRefundSaverSettings.Request'] =
+  {
+    method: 'get_server_refund_saver_settings',
+  };
+
+/**
+ * GetServerRefundSaverSettings successful response: consent never set by the app
+ */
+export const GET_SERVER_REFUND_SAVER_SETTINGS_RESPONSE_SUCCESS: components['requests']['GetServerRefundSaverSettings.Response'] =
+  {
+    success: {
+      collecting_refund_data_default: true,
+      refund_preference: 'grant_prorated',
+    },
+  };
+
+/**
+ * GetServerRefundSaverSettings error response
+ */
+export const GET_SERVER_REFUND_SAVER_SETTINGS_RESPONSE_ERROR: components['requests']['GetServerRefundSaverSettings.Response'] =
+  {
+    error: {
+      adapty_code: 2002,
+      message: 'not activated',
+    },
+  };

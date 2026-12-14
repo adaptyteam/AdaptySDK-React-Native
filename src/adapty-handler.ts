@@ -1562,6 +1562,55 @@ export class Adapty {
   }
 
   /**
+   * Fetches the current user's Refund Saver settings as they are stored on the Adapty server.
+   *
+   * @platform ios
+   * @remarks
+   * Values sent with `updateCollectingRefundDataConsent()` and `updateRefundPreference()`
+   * reach the server with a delay (up to about 15 minutes), so recent updates may not
+   * be reflected yet.
+   *
+   * Refund Saver is App Store only: on Android this resolves `null` without calling native.
+   *
+   * @returns {Promise<Model.AdaptyRefundSaverSettings | null>} A promise that resolves with the server settings, or `null` on Android.
+   * @throws {@link AdaptyError} If an error occurs on iOS.
+   *
+   * @example
+   * ```ts
+   * const settings = await adapty.getServerRefundSaverSettings();
+   * if (settings) {
+   *   const consent =
+   *     settings.collectingRefundDataConsent ??
+   *     settings.appDefaultCollectingRefundDataConsent;
+   * }
+   * ```
+   */
+  public async getServerRefundSaverSettings(): Promise<Model.AdaptyRefundSaverSettings | null> {
+    if (Platform.OS === 'android') {
+      return null;
+    }
+
+    const ctx = new LogContext();
+    const log = ctx.call({ methodName: 'getServerRefundSaverSettings' });
+    log.start(() => ({}));
+
+    const methodKey = 'get_server_refund_saver_settings';
+    const body = JSON.stringify({
+      method: methodKey,
+    } satisfies Req['GetServerRefundSaverSettings.Request']);
+
+    const result = await this.handle<Model.AdaptyRefundSaverSettings>(
+      methodKey,
+      body,
+      'AdaptyRefundSaverSettings',
+      ctx,
+      log,
+    );
+
+    return result;
+  }
+
+  /**
    * Updates a profile for the current user.
    *
    * @param {Model.AdaptyProfileParameters} params — an object of parameters to update
