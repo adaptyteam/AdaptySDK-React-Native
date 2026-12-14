@@ -5,9 +5,10 @@ import type { AdaptyMockConfig } from '@/mock/types';
 import type { MethodName } from '@/types/bridge';
 import type { Spec } from '@/specs/NativeRNAdapty';
 import type {
-  FlowEventIdType,
-  OnboardingEventIdType,
   GlobalEventIdType,
+  NativeEventIdType,
+  ParsedFlowEvent,
+  ParsedOnboardingEvent,
 } from '@adapty/core';
 
 /**
@@ -21,20 +22,14 @@ import type {
  */
 export const MODULE_NAME = 'RNAdapty';
 
-/**
- * Every native event id the bridge can be subscribed to: the SDK's global
- * events plus the per-view flow and onboarding events.
- *
- * Constrains the subscribe helpers below, which previously took
- * `Event extends string`. That accepted any string, so a mistyped or renamed
- * wire id compiled clean and the event simply never arrived - there is no
- * runtime error for subscribing to an id native never emits. All three unions
- * come from `@adapty/core`, which derives them from `cross_platform.yaml`.
- */
-export type NativeEventId =
+/** Every native event id the bridge can subscribe to, from `@adapty/core`. */
+export type NativeEventId = NativeEventIdType;
+
+/** Ids the parsers in addEventListener decode; others arrive as null. */
+type ParsedNativeEventId =
   | GlobalEventIdType
-  | FlowEventIdType
-  | OnboardingEventIdType;
+  | ParsedFlowEvent['id']
+  | ParsedOnboardingEvent['id'];
 
 /**
  * Internal bridge handler - can be either Native or Mock depending on configuration
@@ -91,7 +86,7 @@ export const $bridge = {
     if (!_bridge) initBridge(false);
     return _bridge!.request.bind(_bridge);
   },
-  addEventListener<Event extends NativeEventId, CallbackData>(
+  addEventListener<Event extends ParsedNativeEventId, CallbackData>(
     event: Event,
     cb: (this: { rawValue: any }, data: CallbackData) => void | Promise<void>,
   ): EventSubscription {
@@ -99,7 +94,7 @@ export const $bridge = {
     return _bridge!.addEventListener(event, cb);
   },
   addRawEventListener<
-    Event extends string,
+    Event extends NativeEventId,
     Cb extends (event: any) => void | Promise<void>,
   >(event: Event, cb: Cb): EventSubscription {
     if (!_bridge) initBridge(false);

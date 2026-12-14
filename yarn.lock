@@ -7,10 +7,10 @@
   resolved "https://registry.yarnpkg.com/@0no-co/graphql.web/-/graphql.web-1.2.0.tgz#296d00581bfaaabfda1e976849d927824aaea81b"
   integrity sha512-/1iHy9TTr63gE1YcR5idjx8UREz1s0kFhydf3bBLCXyqjhkIc6igAzTOx3zPifCwFR87tsh/4Pa9cNts6d2otw==
 
-"@adapty/core@4.6.0":
-  version "4.6.0"
-  resolved "https://registry.yarnpkg.com/@adapty/core/-/core-4.6.0.tgz#ab3fa5a26523266de083d82716f597c88d791399"
-  integrity sha512-FKj/eL8wl9ixkzsAQy5FqycpJhkL6DSgCG20NPtts+QajZfOhwrVz1T2DPAshuRgHGgoxHfvLSIEvWenkJeMAA==
+"@adapty/core@4.6.0-dev.2a6341de10c2b460f0d38f8f520ca8c6421bc9bb":
+  version "4.6.0-dev.2a6341de10c2b460f0d38f8f520ca8c6421bc9bb"
+  resolved "https://registry.yarnpkg.com/@adapty/core/-/core-4.6.0-dev.2a6341de10c2b460f0d38f8f520ca8c6421bc9bb.tgz#285e5b1b3c13237429607963fddd60f3be8b6084"
+  integrity sha512-pUrDRsEmtDba1sKSZs5qbyPd6sANUENdZt69ozeGA6CRD79rzQwkAl1+qlQ/GTJ5nP4FbNzDCPB9zJHY6Zg7mQ==
   dependencies:
     tslib "^2.5.0"
 
