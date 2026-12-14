@@ -24,8 +24,10 @@ import { FlowViewController } from './flow-view-controller';
  * ```
  *
  * @throws {AdaptyError} — `encodingFailed` before any native call for invalid
- * `preferredLocales`, `localizationStrategy` or a `startPayload` that is not a
- * plain object (untyped JS input; cycles are not checked); if flow is not found,
+ * `preferredLocales`, `localizationStrategy` or a `startPayload` that is not an
+ * object, such as `null` or an array (untyped JS input). `startPayload` must be
+ * a JSON-serializable plain object without cycles; this is not checked. Also
+ * thrown if flow is not found,
  * does not have a no-code view configured
  * or if there is an error while creating a view.
  */

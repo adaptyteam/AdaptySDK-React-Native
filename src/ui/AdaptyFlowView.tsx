@@ -66,9 +66,10 @@ export type AdaptyFlowViewProps = ViewProps & {
    * `customResolver` function does not.
    *
    * A malformed `preferredLocales`, `localizationStrategy` or a `startPayload`
-   * that is not a plain object (e.g. from untyped JS) throws `encodingFailed`
-   * (2009) when params are encoded: on the first render or when the encoded
-   * value changes. Cycles in `startPayload` are not checked.
+   * that is not an object, such as `null` or an array (e.g. from untyped JS),
+   * throws `encodingFailed` (2009) when params are encoded: on the first render
+   * or when the encoded value changes. `startPayload` must be a
+   * JSON-serializable plain object without cycles; this is not checked.
    */
   params: CreateFlowViewParamsInput;
   onCloseButtonPress?: FlowEventHandlers['onCloseButtonPress'];
