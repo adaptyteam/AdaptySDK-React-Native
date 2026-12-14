@@ -76,6 +76,11 @@ jobs:
       if: matrix.check-type == 'js-checks'
       run: yarn format-check
 
+    # The build config excludes tests, so type-level tests are checked only here
+    - name: Run TypeScript type check
+      if: matrix.check-type == 'js-checks'
+      run: yarn tsc
+
     - name: Run TypeScript build
       if: matrix.check-type == 'js-checks'
       run: yarn build
