@@ -136,7 +136,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
   });
 
   it('mounts an ordinary flow at once without flow_view_sync', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={{}} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{}}
+      />,
+    );
     expect(hostViewId()).toMatch(/^a_.+:0$/);
     expect(mockSyncHandle).not.toHaveBeenCalled();
   });
@@ -152,7 +158,12 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     );
     const ref = createRef<AdaptyFlowViewRef>();
     await render(
-      <AdaptyFlowView ref={ref} flow={flowA()} customElements={{ a: Noop }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        ref={ref}
+        flow={flowA()}
+        customElements={{ a: Noop }}
+      />,
     );
     // Barrier pending: only the placeholder is mounted
     expect(tree!.root.findAllByType('AdaptyFlowView' as never)).toHaveLength(0);
@@ -312,7 +323,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
 
   it('keeps the old id for a started call across a configuration switch', async () => {
     const ref = createRef<AdaptyFlowViewRef>();
-    await render(<AdaptyFlowView ref={ref} flow={flowA()} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        ref={ref}
+        flow={flowA()}
+      />,
+    );
     const oldId = hostViewId();
     const handle = ref.current!;
 
@@ -322,7 +339,13 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     );
     const first = handle.sendAppMessage({ step: 1 });
 
-    await render(<AdaptyFlowView ref={ref} flow={flowB()} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        ref={ref}
+        flow={flowB()}
+      />,
+    );
     const newId = hostViewId();
     expect(newId).not.toBe(oldId);
 
@@ -349,7 +372,12 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
       <>
         {/* Before the view: its layout effect runs ahead of the view's */}
         <Sibling active={active} />
-        <AdaptyFlowView ref={ref} flow={flowA()} onAppeared={onAppeared} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          ref={ref}
+          flow={flowA()}
+          onAppeared={onAppeared}
+        />
       </>
     );
 
@@ -366,7 +394,11 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     const ref = createRef<AdaptyFlowViewRef>();
     const app = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <AdaptyFlowView ref={ref} flow={flowA()} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          ref={ref}
+          flow={flowA()}
+        />
       </React.Activity>
     );
     await render(app('visible'));
