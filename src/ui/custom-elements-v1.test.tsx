@@ -519,19 +519,11 @@ describe('custom elements v1: snapshot store', () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await mountWith(id => fixtureSet('event-first-offer', id));
-        const node = slotNodes()[0];
-        const { subscriptionId } = lastSubscribe();
 
         await emitSet(fixtureSet(name));
 
-        // Last valid set stays rendered
-        expect(slotNodes()[0]).toBe(node);
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        // Reported; the rendered slot is surrendered and leaves the tree
         expect(warn).toHaveBeenCalledTimes(1);
-        // The subscription ends and RN gives its occurrences back to native
-        expect(requests(UNSUBSCRIBE)).toEqual([
-          { method: UNSUBSCRIBE, subscription_id: subscriptionId },
-        ]);
         expect(requests(SURRENDER)).toEqual([
           {
             method: SURRENDER,
@@ -541,16 +533,21 @@ describe('custom elements v1: snapshot store', () => {
             reason: 'renderer_failed',
           },
         ]);
+        expect(nativeIds()).toEqual([]);
+        expect(unmounts).toBe(1);
+        // The subscription stays
+        expect(requests(UNSUBSCRIBE)).toEqual([]);
+        expect(listenerCount(EVENT)).toBe(1);
 
-        // Later deliveries of the ended subscription are ignored
-        await emitSet(slotSet(1, 9, [slot({ offer: offer({ token: 8 }) })]));
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        // The last valid set stays the ordering reference
+        await emitSet(slotSet(1, 2, [slot({ handle: 'h2' })]));
+        expect(nativeIds()).toEqual([]);
       } finally {
         warn.mockRestore();
       }
     });
 
-    it('a malformed subscribe reply keeps the last valid set and is never an empty flow', async () => {
+    it('a malformed subscribe reply surrenders the rendered slots and is never an empty flow', async () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await render(view());
@@ -562,13 +559,100 @@ describe('custom elements v1: snapshot store', () => {
           slots: [],
         });
 
-        expect(nativeIds()).toEqual(['1:h1:7']);
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(requests(UNSUBSCRIBE)).toHaveLength(1);
-        expect(requests(SURRENDER)).toHaveLength(1);
+        expect(requests(SURRENDER)).toEqual([
+          expect.objectContaining({ epoch: 1, handle: 'h1' }),
+        ]);
+        expect(nativeIds()).toEqual([]);
+        expect(requests(UNSUBSCRIBE)).toEqual([]);
       } finally {
         warn.mockRestore();
       }
+    });
+
+    it('a malformed set before any valid one surrenders nothing', async () => {
+      const warn = jest.spyOn(Log, 'warn');
+      try {
+        await render(view());
+        await emitSet(fixtureSet('event-duplicate-handle.invalid'));
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(requests(SURRENDER)).toEqual([]);
+        await emitSet(fixtureSet('event-first-offer'));
+        expect(nativeIds()).toEqual(['1:h1:7']);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('surrenderedHandleIsNotRenderedAndCannotSend', async () => {
+      await mountWith(id => fixtureSet('event-first-offer', id));
+      const send = lastProps().sendMessage;
+
+      await emitSet(fixtureSet('event-duplicate-handle.invalid'));
+      expect(slotNodes()).toHaveLength(0);
+      expect(unmounts).toBe(1);
+
+      await expect(send({ a: 1 })).resolves.toBe(false);
+      expect(requests(SEND)).toEqual([]);
+    });
+
+    it('laterValidSetRendersNewHandlesAfterMalformed', async () => {
+      await mountWith(id =>
+        slotSet(1, 3, [slot(), slot({ handle: 'h2', offer: null })], id),
+      );
+      expect(nativeIds()).toEqual(['1:h1:7']);
+
+      await emitSet(fixtureSet('event-duplicate-handle.invalid'));
+      // Only rendered slots are surrendered: h2 had no offer yet
+      expect(requests(SURRENDER)).toEqual([
+        expect.objectContaining({ handle: 'h1' }),
+      ]);
+
+      await emitSet(
+        slotSet(1, 9, [
+          slot({ handle: 'h2', offer: offer({ token: 4 }) }),
+          slot({ handle: 'h3', custom_id: 'q', offer: offer({ token: 5 }) }),
+        ]),
+      );
+      expect(nativeIds()).toEqual(['1:h2:4', '1:h3:5']);
+      await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(true);
+      expect(requests(SEND)).toEqual([
+        expect.objectContaining({ epoch: 1, handle: 'h3' }),
+      ]);
+    });
+
+    it('surrenderedHandleReappearingStaysUnrendered', async () => {
+      const activity = (mode: 'visible' | 'hidden') => (
+        <React.Activity mode={mode}>{view()}</React.Activity>
+      );
+      await mountWith(
+        id => fixtureSet('event-first-offer', id),
+        activity('visible'),
+      );
+      await emitSet(fixtureSet('event-duplicate-handle.invalid'));
+
+      // Same (epoch, handle) with a new offer and new content: still surrendered
+      await emitSet(
+        slotSet(1, 9, [
+          slot({
+            offer: offer({ token: 8 }),
+            content_version: 2,
+            context: { ...baseSlot().context, bindings: { rating: 5 } },
+          }),
+        ]),
+      );
+      expect(nativeIds()).toEqual([]);
+
+      // Also after a re-subscribe of the same view
+      await render(activity('hidden'));
+      await render(activity('visible'));
+      await reply(1, slotSet(1, 10, [slot({ offer: offer({ token: 9 }) })]));
+      expect(nativeIds()).toEqual([]);
+      expect(requests(SURRENDER)).toHaveLength(1);
+
+      // The same handle string under a new epoch is a new occurrence
+      await emitSet(fixtureSet('event-epoch-replaced'));
+      expect(nativeIds()).toEqual(['2:h1:1']);
     });
   });
 

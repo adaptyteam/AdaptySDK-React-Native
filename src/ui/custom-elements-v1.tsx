@@ -398,7 +398,17 @@ async function sendSlotMessage(
 
 // ---- store ----
 
-type Accepted = { viewId: string; set: SlotSetV1 };
+// `set` is the ordering reference, `rendered` the same set without the
+// surrendered slots
+type Accepted = { viewId: string; set: SlotSetV1; rendered: SlotSetV1 };
+type Surrendered = { viewId: string; keys: Set<string> };
+
+const withoutSurrendered = (set: SlotSetV1, keys: Set<string>): SlotSetV1 => {
+  const { epoch } = set;
+  if (epoch === null || keys.size === 0) return set;
+  const slots = set.slots.filter(r => !keys.has(slotKeyV1(epoch, r.handle)));
+  return slots.length === set.slots.length ? set : { ...set, slots };
+};
 
 /**
  * Slot set of `viewId` from native snapshots, `null` until the first valid one
@@ -410,8 +420,10 @@ type Accepted = { viewId: string; set: SlotSetV1 };
  * The set belongs to `viewId`: a re-run with the same id (StrictMode,
  * `<Activity>` show) keeps it, so mounted slots stay mounted.
  *
- * A malformed set keeps the last valid one, ends the subscription and
- * surrenders its slots, so native shows their fallbacks.
+ * A malformed set is reported and ignored: the last valid set stays the
+ * ordering reference, and every rendered slot is surrendered and no longer
+ * rendered, so native shows its fallback. Surrender is final per
+ * `(epoch, handle)`; later valid sets still apply and new handles render.
  *
  * @internal
  */
@@ -421,50 +433,63 @@ export function useSlotSubscription(
 ): SlotSetV1 | null {
   // Accepted synchronously, independent of when React renders it
   const storeRef = useRef<Accepted | null>(null);
+  const surrenderedRef = useRef<Surrendered | null>(null);
   const [accepted, setAccepted] = useState<Accepted | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
     const subscriptionId = generateId();
     let active = true;
-    let terminated = false;
     // Settles after every subscribe of this run: unsubscribe goes after them
     let pending: Promise<unknown> = Promise.resolve();
 
     const own = () =>
-      storeRef.current?.viewId === viewId ? storeRef.current.set : null;
+      storeRef.current?.viewId === viewId ? storeRef.current : null;
+    const surrendered = () => {
+      if (surrenderedRef.current?.viewId !== viewId) {
+        surrenderedRef.current = { viewId, keys: new Set() };
+      }
+      return surrenderedRef.current.keys;
+    };
+    const commit = (set: SlotSetV1) => {
+      const entry = {
+        viewId,
+        set,
+        rendered: withoutSurrendered(set, surrendered()),
+      };
+      storeRef.current = entry;
+      setAccepted(entry);
+    };
 
     const fail = (problem: string) => {
-      terminated = true;
       const last = own();
       Log.warn(
         'useSlotSubscription',
         () =>
-          'Malformed custom elements snapshot: keeping the last valid set and surrendering its slots',
+          'Malformed custom elements snapshot: ignored, rendered slots surrendered',
         () => ({ viewId, subscriptionId, problem }),
       );
-      void pending.then(() => unsubscribe(subscriptionId));
-      if (last && last.epoch !== null) {
-        const epoch = last.epoch;
-        last.slots.forEach(record =>
-          surrender(viewId, epoch, record.handle, 'renderer_failed'),
-        );
-      }
+      const epoch = last?.rendered.epoch;
+      if (!last || epoch === null || epoch === undefined) return;
+      const keys = surrendered();
+      last.rendered.slots.forEach(record => {
+        if (record.offer === null) return;
+        keys.add(slotKeyV1(epoch, record.handle));
+        surrender(viewId, epoch, record.handle, 'renderer_failed');
+      });
+      commit(last.set);
     };
 
     const receive = (raw: unknown) => {
-      if (!active || terminated) return;
+      if (!active) return;
       const set = parseSlotSet(raw, viewId);
       if (typeof set === 'string') {
         fail(set);
         return;
       }
-      const prev = own();
+      const prev = own()?.set ?? null;
       const next = mergeSlotSet(prev, set);
-      if (next === prev) return;
-      const entry = { viewId, set: next };
-      storeRef.current = entry;
-      setAccepted(entry);
+      if (next !== prev) commit(next);
     };
 
     const listener = $bridge.addRawEventListener(
@@ -490,7 +515,7 @@ export function useSlotSubscription(
             !isObject(success) ||
             success['subscription_id'] !== subscriptionId
           ) {
-            if (active && !terminated) fail('invalid subscribe reply');
+            if (active) fail('invalid subscribe reply');
             return;
           }
           receive(success['snapshot']);
@@ -508,7 +533,7 @@ export function useSlotSubscription(
     subscribe();
     // Absent in some test environments
     const foreground = AppState?.addEventListener?.('change', status => {
-      if (status === 'active' && active && !terminated) subscribe();
+      if (status === 'active' && active) subscribe();
     });
 
     return () => {
@@ -516,11 +541,11 @@ export function useSlotSubscription(
       listener.remove();
       foreground?.remove();
       // A late reply of this run is dropped; its subscription is released
-      if (!terminated) void pending.then(() => unsubscribe(subscriptionId));
+      void pending.then(() => unsubscribe(subscriptionId));
     };
   }, [viewId, enabled]);
 
-  return enabled && accepted?.viewId === viewId ? accepted.set : null;
+  return enabled && accepted?.viewId === viewId ? accepted.rendered : null;
 }
 
 // ---- slots ----
