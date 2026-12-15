@@ -186,7 +186,13 @@ const listenerCount = (event: string) => mockListeners.get(event)?.size ?? 0;
 const mountWithReplay = async (
   records: Partial<CustomElementRecord>[] = [],
   cursor = 0,
-  element = <AdaptyFlowView flow={flowA()} customElements={CARDS} />,
+  element = (
+    <AdaptyFlowView
+      params={{ preferredLocales: [] }}
+      flow={flowA()}
+      customElements={CARDS}
+    />
+  ),
 ) => {
   await render(element);
   currentViewId = syncCalls[syncCalls.length - 1]!.viewId;
@@ -368,7 +374,13 @@ describe('custom element reducer', () => {
 
 describe('custom elements of AdaptyFlowView', () => {
   it('mounts the host after the subscriptions and the sync of its id', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
 
     expect(hosts()).toHaveLength(0);
     expect(
@@ -385,7 +397,13 @@ describe('custom elements of AdaptyFlowView', () => {
   });
 
   it('replays events emitted before the subscription and keeps newer live ones', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     // Live record newer than the replay cursor, delivered before the replay
     await emit({ instance_id: 'i2', custom_id: 'c2', revision: 4 });
@@ -402,7 +420,11 @@ describe('custom elements of AdaptyFlowView', () => {
     await act(async () => {
       tree = renderer.create(
         <React.StrictMode>
-          <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+          <AdaptyFlowView
+            params={{ preferredLocales: [] }}
+            flow={flowA()}
+            customElements={CARDS}
+          />
         </React.StrictMode>,
       );
     });
@@ -421,7 +443,11 @@ describe('custom elements of AdaptyFlowView', () => {
   describe('same-id resubscribe (<Activity> hidden → visible)', () => {
     const view = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />
       </React.Activity>
     );
     // A placeholder flip would unmount the slot and its component state
@@ -435,6 +461,7 @@ describe('custom elements of AdaptyFlowView', () => {
     const statefulView = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
         <AdaptyFlowView
+          params={{ preferredLocales: [] }}
           flow={flowA()}
           customElements={{ card: StatefulCard }}
         />
@@ -524,7 +551,11 @@ describe('custom elements of AdaptyFlowView', () => {
     const NEW_SLOT = 'adapty-custom-element:2:1';
     const view = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />
       </React.Activity>
     );
     const openOldHost = async (element: React.ReactElement) => {
@@ -605,7 +636,11 @@ describe('custom elements of AdaptyFlowView', () => {
 
     it('without an effect re-run (display: none): live tombstone and new records', async () => {
       await openOldHost(
-        <AdaptyFlowView flow={flowA()} customElements={CARDS} />,
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />,
       );
       const host = hosts()[0];
       const id = viewId();
@@ -638,7 +673,13 @@ describe('custom elements of AdaptyFlowView', () => {
   });
 
   it('removes a slot whose detach was missed and ignores an old attach after an empty replay', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     await emit({ revision: 2 });
     await resolveSync(0, [], 5);
@@ -659,7 +700,13 @@ describe('custom elements of AdaptyFlowView', () => {
   });
 
   it('applies an offer that arrived before the replay with the first snapshot', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     await emit({ revision: 5, constraints: { max_width: 240 } });
     await resolveSync(0, [{ revision: 3, constraints: undefined }], 4);
@@ -675,7 +722,13 @@ describe('custom elements of AdaptyFlowView', () => {
   });
 
   it('drops a replayed instance whose tombstone arrived first', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     await emit({ revision: 4, attached: false });
     await resolveSync(0, [{ revision: 3 }], 3);
@@ -808,7 +861,11 @@ describe('custom elements of AdaptyFlowView', () => {
     await mountWithReplay(
       [{ revision: 1 }],
       1,
-      <AdaptyFlowView flow={flowA()} customElements={{ card: Hello }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ card: Hello }}
+      />,
     );
 
     await expect(result).resolves.toBe(true);
@@ -833,7 +890,11 @@ describe('custom elements of AdaptyFlowView', () => {
       return null;
     };
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={{ card: Other }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ card: Other }}
+      />,
     );
 
     expect(viewId()).toBe(viewIdBefore);
@@ -882,7 +943,13 @@ describe('custom elements of AdaptyFlowView', () => {
     ['a rejected sync', (call: Deferred) => call.reject(new Error('nope'))],
     ['a malformed response', (call: Deferred) => call.resolve('{"error":1}')],
   ])('mounts the host with an empty replay after %s', async (_name, fail) => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     await emit({ revision: 1 });
     await act(async () => fail(syncCalls[0]!));
@@ -896,6 +963,7 @@ describe('custom elements of AdaptyFlowView', () => {
     const onLayout = jest.fn();
     await render(
       <AdaptyFlowView
+        params={{ preferredLocales: [] }}
         flow={flowA()}
         customElements={CARDS}
         testID="flow"
@@ -913,14 +981,32 @@ describe('custom elements of AdaptyFlowView', () => {
 
   it('mounts the host when the native module is missing', async () => {
     getModule.mockImplementation(() => null);
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     await flush();
     expect(hosts()).toHaveLength(1);
   });
 
   it('applies the sync confirmation only to the expected configuration id', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
-    await render(<AdaptyFlowView flow={flowB()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowB()}
+        customElements={CARDS}
+      />,
+    );
     expect(syncCalls).toHaveLength(2);
     expect(syncCalls[0]!.viewId).not.toBe(syncCalls[1]!.viewId);
 
@@ -934,10 +1020,18 @@ describe('custom elements of AdaptyFlowView', () => {
   });
 
   it('empty → non-empty map: new id, placeholder until its sync', async () => {
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowA()} />,
+    );
     const oldId = viewId();
 
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     expect(hosts()).toHaveLength(0);
     expect(syncCalls).toHaveLength(1);
     expect(syncCalls[0]!.viewId).not.toBe(oldId);
@@ -954,7 +1048,9 @@ describe('custom elements of AdaptyFlowView', () => {
     expect(slotKeys()).toHaveLength(1);
     expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(1);
 
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowA()} />,
+    );
     expect(hosts()).toHaveLength(1);
     expect(listenerCount(CUSTOM_ELEMENT_STATE_EVENT)).toBe(0);
     expect(syncCalls).toHaveLength(1);
@@ -984,6 +1080,7 @@ describe('flow event ordering of AdaptyFlowView', () => {
       const onAppeared = jest.fn();
       await render(
         <AdaptyFlowView
+          params={{ preferredLocales: [] }}
           flow={flowA()}
           customElements={customElements}
           onAppeared={onAppeared}
@@ -1005,7 +1102,11 @@ describe('flow event ordering of AdaptyFlowView', () => {
     'forwards caller children to the host of an ordinary flow (%s)',
     async (_name, customElements) => {
       await render(
-        <AdaptyFlowView flow={flowA()} customElements={customElements}>
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={customElements}
+        >
           <View testID="loading" />
         </AdaptyFlowView>,
       );
@@ -1022,7 +1123,11 @@ describe('flow event ordering of AdaptyFlowView', () => {
     await mountWithReplay(
       [{ revision: 1 }],
       1,
-      <AdaptyFlowView flow={flowA()} customElements={CARDS}>
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      >
         <View testID="loading" />
       </AdaptyFlowView>,
     );
@@ -1034,7 +1139,12 @@ describe('flow event ordering of AdaptyFlowView', () => {
 
   it('keeps caller children out of the placeholder of a custom element flow', async () => {
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={CARDS} testID="flow">
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+        testID="flow"
+      >
         <View testID="loading" />
       </AdaptyFlowView>,
     );
@@ -1045,11 +1155,15 @@ describe('flow event ordering of AdaptyFlowView', () => {
   });
 
   it('remounts an empty-map view on a params change without a placeholder', async () => {
-    await render(<AdaptyFlowView flow={flowA()} params={{ locale: 'en' }} />);
+    await render(
+      <AdaptyFlowView flow={flowA()} params={{ preferredLocales: ['en'] }} />,
+    );
     const oldHost = hosts()[0];
     const oldId = viewId();
 
-    await render(<AdaptyFlowView flow={flowA()} params={{ locale: 'es' }} />);
+    await render(
+      <AdaptyFlowView flow={flowA()} params={{ preferredLocales: ['es'] }} />,
+    );
     expect(hosts()).toHaveLength(1);
     expect(hosts()[0]).not.toBe(oldHost);
     expect(viewId()).not.toBe(oldId);
@@ -1067,7 +1181,11 @@ describe('flow event ordering of AdaptyFlowView', () => {
     const onAppeared = jest.fn();
     const view = (flow: AdaptyFlow, fire?: () => void) => (
       <>
-        <AdaptyFlowView flow={flow} onAppeared={onAppeared} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flow}
+          onAppeared={onAppeared}
+        />
         <Probe fire={fire} />
       </>
     );
@@ -1199,7 +1317,11 @@ describe('custom element slot sizing', () => {
     return <View />;
   };
   const statefulView = () => (
-    <AdaptyFlowView flow={flowA()} customElements={{ card: StatefulCard }} />
+    <AdaptyFlowView
+      params={{ preferredLocales: [] }}
+      flow={flowA()}
+      customElements={{ card: StatefulCard }}
+    />
   );
 
   beforeEach(() => {
@@ -1265,6 +1387,7 @@ describe('custom element slot sizing', () => {
         [],
         0,
         <AdaptyFlowView
+          params={{ preferredLocales: [] }}
           flow={flowA()}
           customElements={CARDS}
           style={userStyle}
@@ -1285,7 +1408,13 @@ describe('custom element slot sizing', () => {
     ])(
       'passes %s unchanged to a host without custom elements',
       async (_name, userStyle) => {
-        await render(<AdaptyFlowView flow={flowA()} style={userStyle} />);
+        await render(
+          <AdaptyFlowView
+            params={{ preferredLocales: [] }}
+            flow={flowA()}
+            style={userStyle}
+          />,
+        );
         expect(hostProps().style).toBe(userStyle);
       },
     );
@@ -1293,6 +1422,7 @@ describe('custom element slot sizing', () => {
     it('keeps the user style on the placeholder without the boundary', async () => {
       await render(
         <AdaptyFlowView
+          params={{ preferredLocales: [] }}
           flow={flowA()}
           customElements={CARDS}
           testID="flow"
@@ -1402,7 +1532,13 @@ describe('custom element slot sizing', () => {
 
   describe('publication interleavings', () => {
     it('attach, sync without constraints, detach, then a late constraints record of that attach', async () => {
-      await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+      await render(
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />,
+      );
       currentViewId = syncCalls[0]!.viewId;
       await emit({ revision: 2, constraints: undefined });
       await resolveSync(0, [{ revision: 2, constraints: undefined }], 2);
@@ -1455,7 +1591,13 @@ describe('custom element slot sizing', () => {
     });
 
     it('sync with a finite offer, then a deferred record of the same and of a newer state', async () => {
-      await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+      await render(
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />,
+      );
       currentViewId = syncCalls[0]!.viewId;
       await resolveSync(
         0,
@@ -1481,7 +1623,13 @@ describe('custom element slot sizing', () => {
     });
 
     it('a late replay older than a live offer record keeps the live offer', async () => {
-      await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+      await render(
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />,
+      );
       currentViewId = syncCalls[0]!.viewId;
       await emit({ revision: 5, constraints: { max_width: 250 } });
       await resolveSync(
@@ -1495,7 +1643,13 @@ describe('custom element slot sizing', () => {
     });
 
     it('a failed sync keeps the live offer', async () => {
-      await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+      await render(
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={CARDS}
+        />,
+      );
       currentViewId = syncCalls[0]!.viewId;
       await emit({ revision: 1, constraints: { max_width: 180 } });
       await act(async () => syncCalls[0]!.reject(new Error('nope')));
@@ -1507,7 +1661,11 @@ describe('custom element slot sizing', () => {
     it('same-id iOS recreation while another live host advances the global cursor', async () => {
       const view = (mode: 'visible' | 'hidden') => (
         <React.Activity mode={mode}>
-          <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+          <AdaptyFlowView
+            params={{ preferredLocales: [] }}
+            flow={flowA()}
+            customElements={CARDS}
+          />
         </React.Activity>
       );
       await mountWithReplay(
@@ -1591,7 +1749,11 @@ describe('custom element slot sizing', () => {
       Component: React.ComponentType<AdaptyCustomElementProps>,
     ) => (
       <React.Activity mode={mode}>
-        <AdaptyFlowView flow={flowA()} customElements={{ card: Component }} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={{ card: Component }}
+        />
       </React.Activity>
     );
 
@@ -1619,6 +1781,7 @@ describe('custom element slot sizing', () => {
         1,
         <React.StrictMode>
           <AdaptyFlowView
+            params={{ preferredLocales: [] }}
             flow={flowA()}
             customElements={{ card: EffectSender }}
           />
@@ -1653,7 +1816,11 @@ describe('custom element slot sizing', () => {
         return null;
       };
       const flow = (
-        <AdaptyFlowView flow={flowA()} customElements={{ card: Saver }} />
+        <AdaptyFlowView
+          params={{ preferredLocales: [] }}
+          flow={flowA()}
+          customElements={{ card: Saver }}
+        />
       );
 
       await mountWithReplay(
@@ -1708,7 +1875,11 @@ describe('flow_view_sync resync', () => {
   );
   const view = (mode: 'visible' | 'hidden') => (
     <React.Activity mode={mode}>
-      <AdaptyFlowView flow={flowA()} customElements={CARDS} />
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />
     </React.Activity>
   );
   const SLOT = 'adapty-custom-element:i1:1';
@@ -1935,7 +2106,13 @@ describe('flow_view_sync resync', () => {
   });
 
   it('a failed first sync releases the gate and keeps live records', async () => {
-    await render(<AdaptyFlowView flow={flowA()} customElements={CARDS} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={CARDS}
+      />,
+    );
     currentViewId = syncCalls[0]!.viewId;
     await emit({ revision: 1 });
     expect(hosts()).toHaveLength(0);

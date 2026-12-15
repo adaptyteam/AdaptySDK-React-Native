@@ -78,6 +78,7 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
   it('passes the sorted map keys as a stable customElementTypes', async () => {
     await render(
       <AdaptyFlowView
+        params={{ preferredLocales: [] }}
         flow={flowA()}
         customElements={{ b: Element, a: Element }}
       />,
@@ -90,6 +91,7 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
 
     await render(
       <AdaptyFlowView
+        params={{ preferredLocales: [] }}
         flow={flowA()}
         customElements={{ a: () => null, b: Element }}
       />,
@@ -103,6 +105,7 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
   ])('omits customElementTypes %s', async (_name, customElements) => {
     await render(
       <AdaptyFlowView
+        params={{ preferredLocales: [] }}
         flow={flowA()}
         customElements={customElements as AdaptyCustomElements | undefined}
       />,
@@ -113,7 +116,11 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
 
   it('keeps the types out of flowJson', async () => {
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={{ a: Element }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ a: Element }}
+      />,
     );
     const flowJson = JSON.parse(hostProps().flowJson);
     expect(flowJson).toEqual({ flow: { id: 'a', version: 1 } });
@@ -122,34 +129,56 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
 
   it('keeps the viewId and host for a new flow object with the same encoded value', async () => {
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={{ a: Element }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ a: Element }}
+      />,
     );
     const before = host();
     const viewId = hostProps(before).viewId;
     expect(viewId).toMatch(/:0$/);
 
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={{ a: Element }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ a: Element }}
+      />,
     );
     expect(hostProps().viewId).toBe(viewId);
     expect(host()).toBe(before);
   });
 
   it('treats an undefined and an empty map as the same configuration', async () => {
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowA()} />,
+    );
     const viewId = hostProps().viewId;
-    await render(<AdaptyFlowView flow={flowA()} customElements={{}} />);
+    await render(
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{}}
+      />,
+    );
     expect(hostProps().viewId).toBe(viewId);
   });
 
   it('assigns a new id and host for every configuration change, A → B → A included', async () => {
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowA()} />,
+    );
     const hostA = host();
     const idA = hostProps(hostA).viewId;
-    await render(<AdaptyFlowView flow={flowB()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowB()} />,
+    );
     const hostB = host();
     const idB = hostProps(hostB).viewId;
-    await render(<AdaptyFlowView flow={flowA()} />);
+    await render(
+      <AdaptyFlowView params={{ preferredLocales: [] }} flow={flowA()} />,
+    );
     const idA2 = hostProps().viewId;
 
     expect(new Set([idA, idB, idA2]).size).toBe(3);
@@ -166,11 +195,16 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
 
   it('assigns a new id when the type set changes', async () => {
     await render(
-      <AdaptyFlowView flow={flowA()} customElements={{ a: Element }} />,
+      <AdaptyFlowView
+        params={{ preferredLocales: [] }}
+        flow={flowA()}
+        customElements={{ a: Element }}
+      />,
     );
     const viewId = hostProps().viewId;
     await render(
       <AdaptyFlowView
+        params={{ preferredLocales: [] }}
         flow={flowA()}
         customElements={{ a: Element, b: Element }}
       />,
