@@ -129,11 +129,11 @@ def getExtOrDefault(name) {
 def kotlin_version = getExtOrDefault('kotlinVersion')
 
 dependencies {
-    api platform('io.adapty:adapty-bom:4.6.0')
+    // POC: local custom elements build (AdaptySDK-Android feat/custom-elements-poc on 4.8.0) from mavenLocal
+    api platform('io.adapty:adapty-bom:4.8.0-ce.0')
     implementation 'io.adapty:android-sdk'
-    // POC: local custom elements build (AdaptySDK-Android feat/custom-elements-poc) from mavenLocal
-    implementation('io.adapty:android-ui') { version { strictly '4.4.2-ce.1' } }
-    implementation('io.adapty.internal:crossplatform') { version { strictly '4.4.2-ce.1' } }
+    implementation('io.adapty:android-ui') { version { strictly '4.8.0-ce.0' } }
+    implementation('io.adapty.internal:crossplatform') { version { strictly '4.8.0-ce.0' } }
 
     // Compatible with older and newer RN
     //noinspection GradleDynamicVersion
