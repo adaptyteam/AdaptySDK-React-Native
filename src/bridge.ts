@@ -23,8 +23,9 @@ import type {
 export const MODULE_NAME = 'RNAdapty';
 
 /**
- * Every native event id the bridge can subscribe to, from `@adapty/core`,
- * plus the POC custom element record event (not in cross_platform.yaml yet).
+ * Every native event id the bridge can subscribe to, from `@adapty/core`
+ * (the custom elements v1 slot-set event included, raw only), plus the legacy
+ * POC custom element record event (not in cross_platform.yaml).
  */
 export type NativeEventId =
   | NativeEventIdType

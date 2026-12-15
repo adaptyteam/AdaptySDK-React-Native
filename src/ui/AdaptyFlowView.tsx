@@ -25,6 +25,11 @@ import {
   CustomElementSlots,
   useFlowViewSession,
 } from './custom-elements';
+import {
+  CustomElementSlotsV1,
+  customElementsProtocol,
+  useSlotSubscription,
+} from './custom-elements-v1';
 import { sendAppMessageRequest } from './send-app-message';
 import { useFlowLocalizationResolverId } from './use-flow-localization-resolver';
 
@@ -265,9 +270,17 @@ const AdaptyFlowViewComponent = (
     [],
   );
 
-  // Event barrier for RN custom elements only: a passive effect, so it
-  // follows the layout-phase subscription of useFlowEventSubscription
-  const elements = useFlowViewSession(viewId, customElementTypes !== undefined);
+  // RN custom elements: wire v1 when native exports protocol 1 (read once per
+  // runtime), otherwise the legacy POC path. Never both for one presentation;
+  // an ordinary flow reads nothing and starts neither
+  const v1 = customElementTypes !== undefined && customElementsProtocol() === 1;
+  const slotSet = useSlotSubscription(viewId, v1);
+  // Legacy event barrier: a passive effect, so it follows the layout-phase
+  // subscription of useFlowEventSubscription
+  const elements = useFlowViewSession(
+    viewId,
+    customElementTypes !== undefined && !v1,
+  );
 
   if (customElementTypes === undefined) {
     // Ordinary flow, as on dev: caller children are forwarded through rest
@@ -284,6 +297,28 @@ const AdaptyFlowViewComponent = (
   // Children of a custom element host are slots only: Android does not draw
   // other children, so caller children are not rendered here
   const { children: _children, ...hostProps } = rest;
+
+  if (v1) {
+    // Host in the first commit: slots follow the native snapshots
+    return (
+      <NativeAdaptyFlowView
+        {...hostProps}
+        key={viewId}
+        viewId={viewId}
+        flowJson={flowJson}
+        customElementTypes={customElementTypes}
+        style={[rest.style, ORIGIN_BOUNDARY]}
+      >
+        {slotSet && customElements ? (
+          <CustomElementSlotsV1
+            viewId={viewId}
+            set={slotSet}
+            components={customElements}
+          />
+        ) : null}
+      </NativeAdaptyFlowView>
+    );
+  }
 
   if (elements === null) {
     // Keeps the layout until the host of this configuration may mount

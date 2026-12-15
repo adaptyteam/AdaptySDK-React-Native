@@ -1,0 +1,646 @@
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AppState,
+  TurboModuleRegistry,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import {
+  FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID,
+  validateSlotSet,
+  type SendCustomElementMessageRequest,
+  type SlotContextV1,
+  type SlotFailure,
+  type SlotOfferV1,
+  type SlotRecordV1,
+  type SlotSetV1,
+  type SubscribeCustomElementsRequest,
+  type SurrenderCustomElementRequest,
+  type UnsubscribeCustomElementsRequest,
+} from '@adapty/core';
+import { $bridge, MODULE_NAME } from '@/bridge';
+import { Log, LogContext } from '@/logger';
+import type { Spec as NativeRNAdaptySpec } from '@/specs/NativeRNAdapty';
+import { generateId, shouldEnableMock } from '@/utils';
+import { customElementSlotMarker } from './native-components';
+import type {
+  AdaptyCustomElementProps,
+  AdaptyCustomElements,
+} from './custom-elements';
+import type { AdaptyFlowMessage } from './types';
+
+// Custom elements wire v1 (experimental): native owns the slots, RN renders
+// the full slot set of one embedded view.
+
+/** Wire protocol of RN custom elements; `null` selects the legacy POC path. @internal */
+export type CustomElementsProtocol = 1 | null;
+
+const SUBSCRIBE = 'adapty_ui_subscribe_custom_elements';
+const UNSUBSCRIBE = 'adapty_ui_unsubscribe_custom_elements';
+const SEND = 'adapty_ui_send_custom_element_message';
+const SURRENDER = 'adapty_ui_surrender_custom_element';
+
+type ConstantsSource = NativeRNAdaptySpec & {
+  customElementsProtocol?: unknown;
+};
+
+// Looked up on use: the module must not be resolved at import
+const nativeModule = () =>
+  TurboModuleRegistry.get<NativeRNAdaptySpec>(
+    MODULE_NAME,
+  ) as ConstantsSource | null;
+
+let cachedProtocol: CustomElementsProtocol | undefined;
+
+const readProtocol = (): CustomElementsProtocol => {
+  if (shouldEnableMock()) return null;
+  try {
+    const module = nativeModule();
+    if (!module) return null;
+    // TurboModule constants; the interop layer exposes them as properties
+    const constants: unknown = module.getConstants?.();
+    const value =
+      (typeof constants === 'object' && constants !== null
+        ? (constants as Record<string, unknown>)['customElementsProtocol']
+        : undefined) ?? module.customElementsProtocol;
+    return value === 1 ? 1 : null;
+  } catch (error) {
+    Log.warn(
+      'customElementsProtocol',
+      () => 'Reading the native module constants failed',
+      () => ({ error }),
+    );
+    return null;
+  }
+};
+
+/**
+ * Protocol of this runtime from the native module constant, read on first use
+ * and cached: one choice per runtime, so a presentation never switches.
+ * @internal
+ */
+export function customElementsProtocol(): CustomElementsProtocol {
+  if (cachedProtocol === undefined) cachedProtocol = readProtocol();
+  return cachedProtocol;
+}
+
+/** Test only: forgets the cached protocol. @internal */
+export function resetCustomElementsProtocol(): void {
+  cachedProtocol = undefined;
+}
+
+/** React key of a slot: stable across offer and content changes. @internal */
+export const slotKeyV1 = (epoch: number, handle: string): string =>
+  `${epoch}:${handle}`;
+
+// ---- validation ----
+
+const HANDLE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isCounter = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+const isWidth = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const oneOf = (value: unknown, allowed: readonly string[]): boolean =>
+  typeof value === 'string' && allowed.includes(value);
+
+const parseJson = (raw: unknown): unknown => {
+  if (typeof raw !== 'string') return raw;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+const isAsset = (value: unknown): boolean => {
+  if (value === null) return true;
+  if (!isObject(value)) return false;
+  switch (value['type']) {
+    case 'color':
+      return typeof value['value'] === 'string';
+    case 'image':
+      return typeof value['url'] === 'string';
+    case 'unsupported':
+      return true;
+    default:
+      return false;
+  }
+};
+
+const contextProblem = (context: unknown): string | null => {
+  if (!isObject(context)) return 'context is not an object';
+  const { payload, strings, bindings, assets, is_enabled } = context;
+  if (payload !== null && typeof payload !== 'string') return 'invalid payload';
+  if (
+    !isObject(strings) ||
+    !Object.values(strings).every(s => s === null || typeof s === 'string')
+  ) {
+    return 'invalid strings';
+  }
+  if (!isObject(bindings)) return 'invalid bindings';
+  if (!isObject(assets) || !Object.values(assets).every(isAsset)) {
+    return 'invalid assets';
+  }
+  if (typeof is_enabled !== 'boolean') return 'invalid is_enabled';
+  return null;
+};
+
+const offerProblem = (offer: unknown): string | null => {
+  if (offer === null) return null;
+  if (!isObject(offer)) return 'offer is not an object';
+  const { token, kind, max_width, proposed_height } = offer;
+  if (!isCounter(token)) return 'invalid offer token';
+  if (!oneOf(kind, ['bootstrap', 'bounded', 'unbounded'])) {
+    return 'invalid offer kind';
+  }
+  // A number for bounded, null for bootstrap and unbounded
+  if (kind === 'bounded' ? !isWidth(max_width) : max_width !== null) {
+    return `invalid max_width for ${String(kind)}`;
+  }
+  if (
+    proposed_height !== undefined &&
+    proposed_height !== null &&
+    !isWidth(proposed_height)
+  ) {
+    return 'invalid proposed_height';
+  }
+  if (!oneOf(offer['width_source'], ['parent', 'content', 'unknown'])) {
+    return 'invalid width_source';
+  }
+  if (!oneOf(offer['height_policy'], ['content_advisory'])) {
+    return 'invalid height_policy';
+  }
+  if (!oneOf(offer['direction'], ['ltr', 'rtl'])) return 'invalid direction';
+  return null;
+};
+
+const recordProblem = (record: unknown): string | null => {
+  if (!isObject(record)) return 'slot is not an object';
+  const { handle, custom_type, custom_id, content_version, visibility } =
+    record;
+  if (typeof handle !== 'string' || !HANDLE.test(handle)) {
+    return `invalid handle ${JSON.stringify(handle)}`;
+  }
+  if (typeof custom_type !== 'string' || typeof custom_id !== 'string') {
+    return 'invalid custom_type or custom_id';
+  }
+  if (!isCounter(content_version)) return 'invalid content_version';
+  if (
+    !isObject(visibility) ||
+    typeof visibility['visible'] !== 'boolean' ||
+    typeof visibility['interactive'] !== 'boolean'
+  ) {
+    return 'invalid visibility';
+  }
+  return contextProblem(record['context']) ?? offerProblem(record['offer']);
+};
+
+/**
+ * Validates a slot set of `viewId` against wire v1; returns the set or a
+ * diagnostic. Additive fields pass.
+ * @internal
+ */
+export function parseSlotSet(raw: unknown, viewId: string): SlotSetV1 | string {
+  if (!isObject(raw)) return 'snapshot is not an object';
+  const { view_id, epoch, version, slots } = raw;
+  if (view_id !== viewId)
+    return `view_id ${JSON.stringify(view_id)} is not ${viewId}`;
+  if (epoch !== null && !isCounter(epoch))
+    return `invalid epoch ${JSON.stringify(epoch)}`;
+  if (!isCounter(version)) return `invalid version ${JSON.stringify(version)}`;
+  if (!Array.isArray(slots)) return 'slots is not an array';
+  if (epoch === null && (version !== 0 || slots.length > 0)) {
+    return 'a set without a host must be empty with version 0';
+  }
+  for (let index = 0; index < slots.length; index += 1) {
+    const problem = recordProblem(slots[index]);
+    if (problem) return `slots/${index}: ${problem}`;
+  }
+  const problems = validateSlotSet(raw);
+  if (problems.length > 0) return problems.join('; ');
+  return raw as unknown as SlotSetV1;
+}
+
+// ---- ordering and structure sharing ----
+
+/**
+ * Orders sets by `(epoch, version)`; `epoch: null` (no host yet) is below
+ * every epoch, and a newer epoch wins regardless of version.
+ * @internal
+ */
+export function compareSlotSets(a: SlotSetV1, b: SlotSetV1): number {
+  if (a.epoch !== b.epoch) {
+    if (a.epoch === null) return -1;
+    if (b.epoch === null) return 1;
+    return a.epoch - b.epoch;
+  }
+  return a.version - b.version;
+}
+
+const sameOffer = (a: SlotOfferV1 | null, b: SlotOfferV1 | null): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.token === b.token &&
+    a.kind === b.kind &&
+    a.max_width === b.max_width &&
+    (a.proposed_height ?? null) === (b.proposed_height ?? null) &&
+    a.width_source === b.width_source &&
+    a.height_policy === b.height_policy &&
+    a.direction === b.direction);
+
+const shareRecord = (old: SlotRecordV1, next: SlotRecordV1): SlotRecordV1 => {
+  if (
+    old.custom_type !== next.custom_type ||
+    old.custom_id !== next.custom_id
+  ) {
+    return next;
+  }
+  // content_version grows with every context change
+  const context =
+    old.content_version === next.content_version ? old.context : next.context;
+  const offer = sameOffer(old.offer, next.offer) ? old.offer : next.offer;
+  const visibility =
+    old.visibility.visible === next.visibility.visible &&
+    old.visibility.interactive === next.visibility.interactive
+      ? old.visibility
+      : next.visibility;
+  if (
+    context === old.context &&
+    offer === old.offer &&
+    visibility === old.visibility
+  ) {
+    return old;
+  }
+  return { ...next, context, offer, visibility };
+};
+
+/**
+ * Returns `prev` unless `next` is newer by `(epoch, version)`. A newer set
+ * reuses the records, contexts and offers of `prev` that did not change
+ * (same epoch and handle), so memoised slots skip re-rendering.
+ * @internal
+ */
+export function mergeSlotSet(
+  prev: SlotSetV1 | null,
+  next: SlotSetV1,
+): SlotSetV1 {
+  if (prev && compareSlotSets(next, prev) <= 0) return prev;
+  if (!prev || prev.epoch !== next.epoch) return next;
+  const previous = new Map(prev.slots.map(record => [record.handle, record]));
+  return {
+    ...next,
+    slots: next.slots.map(record => {
+      const old = previous.get(record.handle);
+      return old ? shareRecord(old, record) : record;
+    }),
+  };
+}
+
+// ---- transport over RNAdapty.handle ----
+
+const request = async (method: string, body: object): Promise<unknown> => {
+  const module = nativeModule();
+  if (!module) throw new Error('RNAdapty native module is not available');
+  const response = await module.handle(method, { args: JSON.stringify(body) });
+  return parseJson(response);
+};
+
+// Resolves the `success` value; throws on an error reply or a failed call
+const call = async (method: string, body: object): Promise<unknown> => {
+  const response = await request(method, body);
+  if (!isObject(response) || !('success' in response)) {
+    throw new Error(
+      `Unexpected ${method} response: ${JSON.stringify(response)}`,
+    );
+  }
+  return response['success'];
+};
+
+const unsubscribe = (subscriptionId: string): void => {
+  const body: UnsubscribeCustomElementsRequest = {
+    method: UNSUBSCRIBE,
+    subscription_id: subscriptionId,
+  };
+  call(UNSUBSCRIBE, body).catch(error =>
+    Log.warn(
+      UNSUBSCRIBE,
+      () => 'Unsubscribe failed',
+      () => ({ subscriptionId, error }),
+    ),
+  );
+};
+
+const surrender = (
+  viewId: string,
+  epoch: number,
+  handle: string,
+  reason: SlotFailure,
+): void => {
+  const body: SurrenderCustomElementRequest = {
+    method: SURRENDER,
+    view_id: viewId,
+    epoch,
+    handle,
+    reason,
+  };
+  call(SURRENDER, body).catch(error =>
+    Log.warn(
+      SURRENDER,
+      () => 'Surrender failed',
+      () => ({ viewId, epoch, handle, error }),
+    ),
+  );
+};
+
+async function sendSlotMessage(
+  viewId: string,
+  epoch: number,
+  handle: string,
+  message: AdaptyFlowMessage,
+): Promise<boolean> {
+  const log = new LogContext().bridge({ methodName: SEND });
+  log.start(() => ({ viewId, epoch, handle }));
+  try {
+    const body = {
+      method: SEND,
+      view_id: viewId,
+      epoch,
+      handle,
+      payload: message,
+    } satisfies Omit<SendCustomElementMessageRequest, 'payload'> & {
+      payload: AdaptyFlowMessage;
+    };
+    const success = await call(SEND, body);
+    const status = isObject(success) ? success['status'] : undefined;
+    log.success(() => ({ viewId, handle, status }));
+    // Only `accepted` means native took the message for dispatch
+    return status === 'accepted';
+  } catch (error) {
+    log.failed(() => ({ viewId, handle, error }));
+    return false;
+  }
+}
+
+// ---- store ----
+
+type Accepted = { viewId: string; set: SlotSetV1 };
+
+/**
+ * Slot set of `viewId` from native snapshots, `null` until the first valid one
+ * (or when not `enabled`). Each effect run installs the event listener, then
+ * subscribes with a fresh id; the app returning to the foreground re-subscribes
+ * with the same id (idempotent). Snapshots replace the set only when newer by
+ * `(epoch, version)`; a duplicate changes nothing.
+ *
+ * The set belongs to `viewId`: a re-run with the same id (StrictMode,
+ * `<Activity>` show) keeps it, so mounted slots stay mounted.
+ *
+ * A malformed set keeps the last valid one, ends the subscription and
+ * surrenders its slots, so native shows their fallbacks.
+ *
+ * @internal
+ */
+export function useSlotSubscription(
+  viewId: string,
+  enabled: boolean,
+): SlotSetV1 | null {
+  // Accepted synchronously, independent of when React renders it
+  const storeRef = useRef<Accepted | null>(null);
+  const [accepted, setAccepted] = useState<Accepted | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const subscriptionId = generateId();
+    let active = true;
+    let terminated = false;
+    // Settles after every subscribe of this run: unsubscribe goes after them
+    let pending: Promise<unknown> = Promise.resolve();
+
+    const own = () =>
+      storeRef.current?.viewId === viewId ? storeRef.current.set : null;
+
+    const fail = (problem: string) => {
+      terminated = true;
+      const last = own();
+      Log.warn(
+        'useSlotSubscription',
+        () =>
+          'Malformed custom elements snapshot: keeping the last valid set and surrendering its slots',
+        () => ({ viewId, subscriptionId, problem }),
+      );
+      void pending.then(() => unsubscribe(subscriptionId));
+      if (last && last.epoch !== null) {
+        const epoch = last.epoch;
+        last.slots.forEach(record =>
+          surrender(viewId, epoch, record.handle, 'renderer_failed'),
+        );
+      }
+    };
+
+    const receive = (raw: unknown) => {
+      if (!active || terminated) return;
+      const set = parseSlotSet(raw, viewId);
+      if (typeof set === 'string') {
+        fail(set);
+        return;
+      }
+      const prev = own();
+      const next = mergeSlotSet(prev, set);
+      if (next === prev) return;
+      const entry = { viewId, set: next };
+      storeRef.current = entry;
+      setAccepted(entry);
+    };
+
+    const listener = $bridge.addRawEventListener(
+      FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID,
+      (raw: unknown) => {
+        const event = parseJson(raw);
+        if (!isObject(event) || event['subscription_id'] !== subscriptionId) {
+          return;
+        }
+        receive(event['snapshot']);
+      },
+    );
+
+    const subscribe = () => {
+      const body: SubscribeCustomElementsRequest = {
+        method: SUBSCRIBE,
+        view_id: viewId,
+        subscription_id: subscriptionId,
+      };
+      const reply = call(SUBSCRIBE, body).then(
+        success => {
+          if (
+            !isObject(success) ||
+            success['subscription_id'] !== subscriptionId
+          ) {
+            if (active && !terminated) fail('invalid subscribe reply');
+            return;
+          }
+          receive(success['snapshot']);
+        },
+        error =>
+          Log.warn(
+            SUBSCRIBE,
+            () => 'Subscribe failed',
+            () => ({ viewId, subscriptionId, error }),
+          ),
+      );
+      pending = Promise.all([pending, reply]);
+    };
+
+    subscribe();
+    // Absent in some test environments
+    const foreground = AppState?.addEventListener?.('change', status => {
+      if (status === 'active' && active && !terminated) subscribe();
+    });
+
+    return () => {
+      active = false;
+      listener.remove();
+      foreground?.remove();
+      // A late reply of this run is dropped; its subscription is released
+      if (!terminated) void pending.then(() => unsubscribe(subscriptionId));
+    };
+  }, [viewId, enabled]);
+
+  return enabled && accepted?.viewId === viewId ? accepted.set : null;
+}
+
+// ---- slots ----
+
+/** `rawPayload` as JSON; `null` when absent or not valid JSON. */
+const parsePayload = (raw: string | null): unknown => {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+};
+
+type SlotProps = {
+  viewId: string;
+  epoch: number;
+  handle: string;
+  offer: SlotOfferV1 | null;
+  customId: string;
+  customType: string;
+  context: SlotContextV1;
+  Component: React.ComponentType<AdaptyCustomElementProps> | undefined;
+};
+
+const CustomElementSlotV1 = memo<SlotProps>(props => {
+  const { viewId, epoch, handle, offer, customId, customType, context } = props;
+  const { Component } = props;
+  const maxWidth = offer?.max_width ?? undefined;
+  // Memoised by value: content-only changes keep the identity
+  const constraints = useMemo(() => ({ maxWidth }), [maxWidth]);
+  const rawPayload = context.payload;
+  const payload = useMemo(() => parsePayload(rawPayload), [rawPayload]);
+
+  // The slot mount bounds sendMessage: false once it ended. A layout effect,
+  // so child passive effects on re-show see it set. Starts true so child
+  // effects of the first mount (run before this one) can already send
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const sendMessage = useCallback(
+    async (message: AdaptyFlowMessage): Promise<boolean> => {
+      if (!mounted.current) return false;
+      return sendSlotMessage(viewId, epoch, handle, message);
+    },
+    [viewId, epoch, handle],
+  );
+
+  if (!offer) return null;
+
+  // Hugs its content: no width or height, only the offered cap
+  const style: ViewStyle = {
+    position: 'absolute',
+    start: 0,
+    top: 0,
+    ...(maxWidth !== undefined && { maxWidth }),
+    direction: offer.direction,
+  };
+
+  return (
+    <View
+      nativeID={customElementSlotMarker(epoch, handle, offer.token)}
+      collapsable={false}
+      style={style}
+    >
+      {Component ? (
+        <Component
+          constraints={constraints}
+          id={customId}
+          type={customType}
+          payload={payload}
+          rawPayload={rawPayload}
+          strings={context.strings}
+          bindings={context.bindings}
+          assets={context.assets}
+          sendMessage={sendMessage}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+CustomElementSlotV1.displayName = 'CustomElementSlotV1';
+
+/**
+ * Renders a slot per record of the set that has an offer; native adopts it by
+ * its marker `<epoch>:<handle>:<token>`. The React key `<epoch>:<handle>`
+ * survives offer and content changes; a new epoch remounts.
+ * @internal
+ */
+export const CustomElementSlotsV1: React.FC<{
+  viewId: string;
+  set: SlotSetV1;
+  components: AdaptyCustomElements;
+}> = ({ viewId, set, components }) => {
+  const { epoch } = set;
+  if (epoch === null) return null;
+  return (
+    <>
+      {set.slots.map(record =>
+        // Render gate: no slot until native offers a width
+        record.offer === null ? null : (
+          <CustomElementSlotV1
+            key={slotKeyV1(epoch, record.handle)}
+            viewId={viewId}
+            epoch={epoch}
+            handle={record.handle}
+            offer={record.offer}
+            customId={record.custom_id}
+            customType={record.custom_type}
+            context={record.context}
+            Component={components[record.custom_type]}
+          />
+        ),
+      )}
+    </>
+  );
+};

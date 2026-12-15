@@ -61,6 +61,16 @@ describe('native components', () => {
     });
   });
 
+  it('formats the v1 slot marker as <epoch>:<handle>:<token> on native and web', () => {
+    const get = jest.fn(() => ({}));
+    jest.resetModules();
+    jest.doMock(REGISTRY, () => ({ get }));
+    const native = require('./native-components');
+    const web = require('./native-components.web');
+    expect(native.customElementSlotMarker(1, 'h_1-a', 7)).toBe('1:h_1-a:7');
+    expect(web.customElementSlotMarker(1, 'h_1-a', 7)).toBe('1:h_1-a:7');
+  });
+
   it('serves the mocks on web', () => {
     const web = require('./native-components.web');
     expect(web.AdaptyFlowViewHost).toBe(
