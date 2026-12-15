@@ -1511,6 +1511,14 @@ export class Adapty {
     return result;
   }
 
+  /**
+   * Sets the user's consent to share their data with Apple for Refund Saver.
+   *
+   * @platform ios
+   * @remarks
+   * Reaches the server with a delay (up to about 15 minutes). On Android resolves without calling native.
+   * @see {@link https://adapty.io/docs/refund-saver#obtain-user-consent | [DOC] Refund Saver: user consent}
+   */
   public async updateCollectingRefundDataConsent(
     consent: boolean,
   ): Promise<void> {
@@ -1537,6 +1545,14 @@ export class Adapty {
     return result;
   }
 
+  /**
+   * Sets the refund preference Adapty sends to Apple for this user in Refund Saver.
+   *
+   * @platform ios
+   * @remarks
+   * Reaches the server with a delay (up to about 15 minutes). On Android resolves without calling native.
+   * @see {@link https://adapty.io/docs/refund-saver#set-refund-behavior-for-a-specific-user-in-the-dashboard | [DOC] Refund Saver: refund behavior}
+   */
   public async updateRefundPreference(
     refundPreference: RefundPreference,
   ): Promise<void> {
