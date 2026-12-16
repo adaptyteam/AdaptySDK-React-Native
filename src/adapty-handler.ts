@@ -1516,7 +1516,7 @@ export class Adapty {
    *
    * @platform ios
    * @remarks
-   * Reaches the server with a delay (up to about 15 minutes). On Android resolves without calling native.
+   * Stored on the server at least 15 minutes after the call. On Android resolves without calling native.
    * @see {@link https://adapty.io/docs/refund-saver#obtain-user-consent | [DOC] Refund Saver: user consent}
    */
   public async updateCollectingRefundDataConsent(
@@ -1550,7 +1550,7 @@ export class Adapty {
    *
    * @platform ios
    * @remarks
-   * Reaches the server with a delay (up to about 15 minutes). On Android resolves without calling native.
+   * Stored on the server at least 15 minutes after the call. On Android resolves without calling native.
    * @see {@link https://adapty.io/docs/refund-saver#set-refund-behavior-for-a-specific-user-in-the-dashboard | [DOC] Refund Saver: refund behavior}
    */
   public async updateRefundPreference(
@@ -1583,8 +1583,8 @@ export class Adapty {
    * @platform ios
    * @remarks
    * Values sent with `updateCollectingRefundDataConsent()` and `updateRefundPreference()`
-   * reach the server with a delay (up to about 15 minutes), so recent updates may not
-   * be reflected yet.
+   * are stored on the server at least 15 minutes after they are sent, so recent updates
+   * are not reflected yet.
    *
    * Refund Saver is App Store only: on Android this resolves `null` without calling native.
    *
