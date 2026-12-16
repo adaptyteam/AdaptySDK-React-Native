@@ -10,6 +10,9 @@ import UIKit
 /// Debug-level telemetry; the message is built only when the level is enabled
 @MainActor
 private func telemetry(_ event: String, _ fields: @autoclosure () -> [String: Any]) {
+    #if DEBUG
+    AdaptyCustomElementsV1Debug.forward(event, fields)
+    #endif
     Log.customElements.debug("\(event) \(telemetryJSON(fields()))")
 }
 
@@ -106,21 +109,40 @@ final class AdaptyCustomElementsV1Host {
     /// Binds a slot child; a stale key or a failed insertion leaves it unbound (never mounted elsewhere)
     func mount(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) {
         guard !isClosed, find(child) == nil else { return }
+        #if DEBUG
+        if AdaptyCustomElementsV1Debug.holdsBind(self, child: child, marker: marker) { return }
+        #endif
+        bind(child, marker: marker)
+    }
+
+    /// `true` once bound
+    @discardableResult
+    private func bind(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) -> Bool {
         guard let lease = session.beginBinding(marker.key, child: child) else {
-            telemetry("v1_bind_rejected", fields(marker.key))
-            return
+            telemetry("v1_bind_rejected", fields(marker.key, ["token": marker.token, "child": child.tag]))
+            return false
         }
         let mountPoint = lease.mountPoint
         mountPoint.addSubview(child)
         guard child.superview === mountPoint else {
             lease.releaseBinding()
-            telemetry("v1_bind_failed", fields(marker.key))
-            return
+            telemetry("v1_bind_failed", fields(marker.key, ["token": marker.token, "child": child.tag]))
+            return false
         }
         lease.didMount()
         bound.append(Bound(child: child, key: marker.key, lease: lease))
-        telemetry("v1_bind", fields(marker.key, ["token": marker.token]))
+        telemetry("v1_bind", fields(marker.key, ["token": marker.token, "child": child.tag]))
+        return true
     }
+
+    #if DEBUG
+    /// A bind held by the trace latch, replayed late: the outcome native gave it
+    func bindReleased(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) -> String {
+        if isClosed { return "host_closed" }
+        if find(child) != nil { return "already_bound" }
+        return bind(child, marker: marker) ? "bound" : "rejected"
+    }
+    #endif
 
     /// Exact-child removal; `false` when the child is not bound here
     @discardableResult
@@ -170,9 +192,22 @@ final class AdaptyCustomElementsV1Host {
         guard sample != entry.last else { return }
         entry.last = sample
         sampleSerial += 1
+        // `lw`/`lh`: logical size (points), as on Android
         telemetry("v1_slot_frame", fields(entry.key, [
             "serial": sampleSerial, "token": marker.token, "w": size.width, "h": size.height,
+            "lw": size.width, "lh": size.height,
         ]))
+        #if DEBUG
+        let lease = entry.lease
+        let token = marker.token
+        if AdaptyCustomElementsV1Debug.holdsSample(
+            viewId: session.viewId,
+            key: entry.key,
+            token: token,
+            size: size,
+            submit: { lease.submitMeasuredSize(size, forOffer: token) }
+        ) { return }
+        #endif
         entry.lease.submitMeasuredSize(size, forOffer: marker.token)
     }
 

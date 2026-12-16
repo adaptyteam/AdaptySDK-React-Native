@@ -98,6 +98,7 @@ let package = Package(
             sources: [
                 "AdaptyCustomElements.swift",
                 "AdaptyCustomElementsV1.swift",
+                "AdaptyCustomElementsV1Debug.swift",
                 "AdaptyFlowViewManager.swift",
                 "AdaptyFlowWrapperView.swift",
                 "AdaptyOnboardingViewManager.swift",

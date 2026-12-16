@@ -27,7 +27,12 @@ private val HANDLE = Regex("^[A-Za-z0-9_-]{1,64}$")
 
 /** Debug-level telemetry: debug builds, or `adb shell setprop log.tag.AdaptyCustomElements DEBUG` */
 private inline fun telemetry(event: String, fields: () -> JSONObject) {
-    if (BuildConfig.DEBUG || Log.isLoggable(TELEMETRY_TAG, Log.DEBUG)) Log.d(TELEMETRY_TAG, "$event ${fields()}")
+    if (BuildConfig.DEBUG || Log.isLoggable(TELEMETRY_TAG, Log.DEBUG)) {
+        val json = fields()
+        Log.d(TELEMETRY_TAG, "$event $json")
+        // The slot conformance trace forwards it to JS
+        if (BuildConfig.DEBUG) CustomElementsV1Debug.trace(event, json)
+    }
 }
 
 internal object AdaptyCustomElementsV1 {
@@ -98,10 +103,24 @@ internal class CustomElementsV1Host(
     fun mount(child: View) {
         if (isClosed || find(child) != null) return
         val marker = slotMarkerV1(child) ?: return
+        if (BuildConfig.DEBUG && CustomElementsV1Debug.holdsBind(this, session.viewId, child, marker)) return
+        bind(child, marker)
+    }
+
+    /** A bind held by the trace latch (debug builds), replayed late: the outcome native gave it */
+    fun bindReleased(child: View, marker: SlotMarkerV1): String = when {
+        isClosed -> "host_closed"
+        find(child) != null -> "already_bound"
+        bind(child, marker) -> "bound"
+        else -> "rejected"
+    }
+
+    /** `true` once bound */
+    private fun bind(child: View, marker: SlotMarkerV1): Boolean {
         val lease = session.beginBinding(marker.key, child)
         if (lease == null) {
-            telemetry("v1_bind_rejected") { fields(marker.key) }
-            return
+            telemetry("v1_bind_rejected") { fields(marker.key).put("token", marker.token).put("child", child.id) }
+            return false
         }
         val mountPoint = lease.mountPoint
         val inserted = try {
@@ -114,17 +133,18 @@ internal class CustomElementsV1Host(
         }
         if (!inserted) {
             lease.releaseBinding()
-            telemetry("v1_bind_failed") { fields(marker.key) }
-            return
+            telemetry("v1_bind_failed") { fields(marker.key).put("token", marker.token).put("child", child.id) }
+            return false
         }
         lease.didMount()
         val entry = Bound(child, marker.key, lease)
         bound += entry
-        telemetry("v1_bind") { fields(marker.key).put("token", marker.token) }
+        telemetry("v1_bind") { fields(marker.key).put("token", marker.token).put("child", child.id) }
         entry.cancelFirstSample = postFrame {
             entry.cancelFirstSample = null
             if (!entry.sampled && bound.any { it === entry }) sample(entry, Source.FALLBACK)
         }
+        return true
     }
 
     /** Exact-child removal; idempotent. */
@@ -177,9 +197,14 @@ internal class CustomElementsV1Host(
         val sample = Sample(width, height, token)
         if (sample == entry.last) return
         entry.last = sample
+        val density = child.resources.displayMetrics.density
+        // `lw`/`lh`: logical size (dp), as on iOS
         telemetry("v1_slot_frame") {
             fields(entry.key).put("source", source.wire).put("token", token).put("w", width).put("h", height)
+                .put("lw", (width / density).toDouble()).put("lh", (height / density).toDouble())
         }
+        val lease = entry.lease
+        if (BuildConfig.DEBUG && CustomElementsV1Debug.holdsSample(session.viewId, entry.key, token, width, height, density) { lease.submitMeasuredSize(width, height, token) }) return
         entry.lease.submitMeasuredSize(width, height, token)
     }
 

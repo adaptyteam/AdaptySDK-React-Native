@@ -51,7 +51,7 @@ public final class RNAdaptyImpl: NSObject {
     // A list of emittable events to JavaScript
     @objc(supportedEvents)
     public static var supportedEvents: [String] {
-        return [
+        var events = [
             "did_load_latest_profile",
             "did_receive_promoted_purchase",
             "flow_view_did_perform_action",
@@ -86,6 +86,10 @@ public final class RNAdaptyImpl: NSObject {
             // Custom elements v1: emitted through AdaptyPlugin.sharedEventHandler, never queued
             "flow_view_custom_elements_changed",
         ]
+        #if DEBUG
+        events.append(AdaptyCustomElementsV1Debug.traceEvent)
+        #endif
+        return events
     }
 
     /// `customElementsProtocol` module constant: 1 on Fabric, nil (JS null) otherwise
@@ -191,6 +195,9 @@ public final class RNAdaptyImpl: NSObject {
     // Public AdaptyPlugin handler path; drops events while nobody listens
     private func handlePluginEvent(_ event: AdaptyPluginEvent) {
         guard hasListeners else { return }
+        #if DEBUG
+        if AdaptyCustomElementsV1Debug.dropsPluginEvent(event) { return }
+        #endif
         send(.plugin(event))
     }
 
@@ -231,6 +238,13 @@ public final class RNAdaptyImpl: NSObject {
             Task { @MainActor in Self.customElementSendMessage(args, completion: completion) }
             return
         }
+        #if DEBUG
+        // Slot conformance trace latches; raw JSON, as the POC methods above
+        if method == AdaptyCustomElementsV1Debug.method {
+            Task { @MainActor in completion(AdaptyCustomElementsV1Debug.handle(args)) }
+            return
+        }
+        #endif
         Task {
             let response = await AdaptyPlugin.execute(
                 method: method,

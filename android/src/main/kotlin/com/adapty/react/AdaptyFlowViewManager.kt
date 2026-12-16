@@ -22,6 +22,8 @@ import com.facebook.react.uimanager.ViewGroupManager
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import org.json.JSONArray
+import org.json.JSONObject
 
 @OptIn(UnstableReactNativeAPI::class)
 class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
@@ -56,6 +58,8 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         /** v1: the plugin session this view opened (one host incarnation) and its Fabric child leases */
         var session: PluginElementSession? = null
         var v1: CustomElementsV1Host? = null
+        /** Debug builds: earlier incarnations kept open by the trace's host replacement until closed */
+        val retired = mutableListOf<Pair<PluginElementSession, CustomElementsV1Host>>()
         var token: SetupToken? = null
         /** Removes the mount listener (and the legacy host width listener) of the applied setup */
         var stopObserving: (() -> Unit)? = null
@@ -67,6 +71,9 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
     private val flowUiManager: FlowUiManager? by safeInject<FlowUiManager>()
 
     private val states = WeakHashMap<FlowView, ViewState>()
+
+    // Slot conformance trace (debug builds); held here, the debug object keeps it weakly
+    private val debugHostControl = if (BuildConfig.DEBUG) DebugHostControl().also { CustomElementsV1Debug.attachHostControl(it) } else null
 
     private fun state(view: FlowView): ViewState = states.getOrPut(view) { ViewState() }
 
@@ -88,6 +95,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         // releases the kept hosted hosts
         state?.v1?.close()
         state?.session?.close()
+        if (BuildConfig.DEBUG && state != null) debugHostControl?.close(state)
         state?.host?.let(AdaptyCustomElementSlots::close)
         // Clears view model data and the platform view entry this view registered
         flowUiManager?.clearFlowView(view)
@@ -205,6 +213,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
     // Idempotent: unbinds only if the instance (v1: the lease) still holds this exact child
     private fun unmountSlot(parent: FlowView, child: View) {
         val state = states[parent] ?: return
+        if (BuildConfig.DEBUG) debugHostControl?.unmount(state, child)
         state.v1?.let { v1 ->
             v1.unmount(child)
             return
@@ -316,5 +325,64 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
             { token.isActive },
         )
         return true
+    }
+
+    /** Debug builds only: the trace's host replacement under the same view id */
+    private inner class DebugHostControl : CustomElementsV1HostControl {
+        override fun replaceHost(viewId: String): JSONObject? {
+            val (view, state) = states.entries
+                .firstOrNull { (_, state) -> state.applied?.viewId == viewId && state.v1 != null }
+                ?.let { it.key to it.value } ?: return null
+            val setup = state.applied ?: return null
+            val session = state.session ?: return null
+            val v1 = state.v1 ?: return null
+            // The leases stay open until closeRetired; the plugin closes the session itself when the
+            // new setup adopts its own on the same view (it is fenced by then anyway)
+            state.stopObserving?.invoke()
+            state.stopObserving = null
+            state.retired += session to v1
+            state.session = null
+            state.v1 = null
+            if (!setupView(view, state, setup)) return null
+            return JSONObject()
+                .put("view_id", viewId)
+                .put("retired_epoch", session.epoch)
+                .put("epoch", state.session?.epoch ?: JSONObject.NULL)
+        }
+
+        override fun closeRetired(viewId: String?): List<Long> =
+            states.values
+                .filter { viewId == null || it.applied?.viewId == viewId }
+                .flatMap { close(it) }
+
+        override fun hosts(): JSONArray = JSONArray().apply {
+            states.values.filter { it.v1 != null || it.retired.isNotEmpty() }.forEach { state ->
+                put(
+                    JSONObject()
+                        .put("view_id", state.applied?.viewId ?: JSONObject.NULL)
+                        .put("epoch", state.session?.epoch ?: JSONObject.NULL)
+                        .put("bound", state.v1?.boundCount ?: 0)
+                        .put("retired", JSONArray(state.retired.map { (session, v1) ->
+                            JSONObject().put("epoch", session.epoch).put("bound", v1.boundCount)
+                        })),
+                )
+            }
+        }
+
+        fun close(state: ViewState): List<Long> {
+            val retired = state.retired.toList()
+            state.retired.clear()
+            retired.forEach { (session, v1) ->
+                v1.close()
+                session.close()
+            }
+            return retired.map { it.first.epoch }
+        }
+
+        /** A removed child never binds late; a child bound by a retired incarnation is released */
+        fun unmount(state: ViewState, child: View) {
+            if (BuildConfig.DEBUG) CustomElementsV1Debug.dropHeldBind(child)
+            state.retired.forEach { (_, v1) -> v1.unmount(child) }
+        }
     }
 }

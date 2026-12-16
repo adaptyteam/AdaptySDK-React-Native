@@ -82,7 +82,10 @@ import {
   mergeSlotSet,
   parseSlotSet,
   resetCustomElementsProtocol,
+  resubscribeCustomElements,
+  setCustomElementsTraceObserver,
   slotKeyV1,
+  type CustomElementsTraceDelivery,
 } from './custom-elements-v1';
 
 const EVENT = FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID;
@@ -1592,5 +1595,88 @@ describe('custom elements v1: wire fixtures', () => {
         'v1',
       ),
     ).toBe('string');
+  });
+});
+
+describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
+  const dev = globalThis as unknown as { __DEV__: boolean };
+  let deliveries: CustomElementsTraceDelivery[];
+
+  beforeEach(() => {
+    deliveries = [];
+    setCustomElementsTraceObserver(delivery => deliveries.push(delivery));
+  });
+
+  afterEach(() => {
+    setCustomElementsTraceObserver(null);
+    dev.__DEV__ = true;
+  });
+
+  it('reports every delivery with its outcome', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    const { subscriptionId, viewId } = lastSubscribe();
+    await emitSet(fixtureSet('event-first-offer'));
+    await emitSet(slotSet(1, 1, []));
+    await emitSet({ view_id: viewId, epoch: 1, version: 'x', slots: [] });
+
+    expect(
+      deliveries.map(({ delivery, outcome }) => `${delivery}:${outcome}`),
+    ).toEqual([
+      'reply:applied',
+      'event:stale',
+      'event:stale',
+      'event:malformed',
+    ]);
+    expect(deliveries[0]).toMatchObject({
+      viewId,
+      subscriptionId,
+      set: { epoch: 1, version: 3 },
+    });
+    expect(deliveries[3]!.set).toBeNull();
+    expect(deliveries[3]!.problem).toEqual(expect.any(String));
+  });
+
+  it('re-subscribes every live subscription with its own id', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    const { subscriptionId } = lastSubscribe();
+
+    let count = 0;
+    await act(async () => {
+      count = resubscribeCustomElements();
+    });
+    expect(count).toBe(1);
+    expect(subscribes).toHaveLength(2);
+    expect(subscribes[1]!.subscriptionId).toBe(subscriptionId);
+
+    // The newest set arrives without a further mutation
+    await reply(1, slotSet(1, 5, [slot({ offer: offer({ token: 9 }) })]));
+    expect(nativeIds()).toEqual(['1:h1:9']);
+
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    expect(resubscribeCustomElements()).toBe(0);
+  });
+
+  it('does nothing in a release bundle', async () => {
+    dev.__DEV__ = false;
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    setCustomElementsTraceObserver(delivery => deliveries.push(delivery));
+    await emitSet(slotSet(1, 4, [slot()]));
+
+    expect(deliveries).toEqual([]);
+    expect(resubscribeCustomElements()).toBe(0);
+    expect(subscribes).toHaveLength(1);
+  });
+
+  it('is not part of the public API', () => {
+    const ui = jest.requireActual<Record<string, unknown>>('./index');
+    const root = jest.requireActual<Record<string, unknown>>('@/index');
+    for (const name of [
+      'setCustomElementsTraceObserver',
+      'resubscribeCustomElements',
+    ]) {
+      expect(ui).not.toHaveProperty(name);
+      expect(root).not.toHaveProperty(name);
+    }
   });
 });

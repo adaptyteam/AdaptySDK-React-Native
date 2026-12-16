@@ -14,6 +14,9 @@ public final class AdaptyFlowWrapperView: UIView {
             setupGeneration += 1
             // A new id is a new configuration: release everything of the old one
             teardown()
+            #if DEBUG
+            debugCloseRetired()
+            #endif
             scheduleSetup()
         }
     }
@@ -93,6 +96,10 @@ public final class AdaptyFlowWrapperView: UIView {
     @objc(unmountCustomElementChild:)
     public func unmountCustomElementChild(_ child: UIView) -> Bool {
         if v1Host?.unmount(child) == true { return true }
+        #if DEBUG
+        AdaptyCustomElementsV1Debug.dropHeldBind(child)
+        if debugRetired.contains(where: { $0.host.unmount(child) }) { return true }
+        #endif
         return AdaptyCustomElementsV1.slotMarker(of: child) != nil
     }
 
@@ -107,7 +114,58 @@ public final class AdaptyFlowWrapperView: UIView {
     public func dispose() {
         isDisposed = true
         teardown()
+        #if DEBUG
+        debugCloseRetired()
+        #endif
     }
+
+    #if DEBUG
+    // MARK: - Slot conformance trace (debug builds only)
+
+    /// Earlier incarnations kept open by `debugReplaceHost()` until `debugCloseRetired()`
+    private var debugRetired: [(host: AdaptyCustomElementsV1Host, setup: AdaptyPluginFlowSetup)] = []
+
+    var debugHasHost: Bool { v1Host != nil && !isDisposed }
+
+    /// A new incarnation of this host under the same view id: its session fences the current one,
+    /// whose leases and setup end only on `debugCloseRetired()` (a late close)
+    func debugReplaceHost() -> [String: Any]? {
+        guard let host = v1Host, let setup = flowSetup, !isDisposed else { return nil }
+        debugRetired.append((host, setup))
+        v1Host = nil
+        flowSetup = nil
+        setupView()
+        return [
+            "view_id": viewId as String,
+            "retired_epoch": host.session.epoch,
+            "epoch": v1Host.map { $0.session.epoch as Any } ?? NSNull(),
+        ]
+    }
+
+    /// Closes the replaced incarnations; their epochs
+    @discardableResult
+    func debugCloseRetired() -> [Int64] {
+        let retired = debugRetired
+        debugRetired.removeAll()
+        retired.forEach { entry in
+            entry.host.close()
+            entry.setup.end()
+        }
+        return retired.map { $0.host.session.epoch }
+    }
+
+    func debugState() -> [String: Any]? {
+        guard v1Host != nil || !debugRetired.isEmpty else { return nil }
+        return [
+            "view_id": viewId as String,
+            "epoch": v1Host.map { $0.session.epoch as Any } ?? NSNull(),
+            "bound": v1Host?.boundCount ?? 0,
+            "retired": debugRetired.map { entry -> [String: Any] in
+                ["epoch": entry.host.session.epoch, "bound": entry.host.boundCount]
+            },
+        ]
+    }
+    #endif
 
     public override func layoutSubviews() {
         super.layoutSubviews()
@@ -179,6 +237,9 @@ public final class AdaptyFlowWrapperView: UIView {
         let ticket = setup.begin(viewId: id, types: types, protocol: AdaptyCustomElementsV1.protocolVersion)
         if let session = setup.session {
             v1Host = AdaptyCustomElementsV1Host(session: session)
+            #if DEBUG
+            AdaptyCustomElementsV1Debug.register(self)
+            #endif
         }
 
         setupTask = Task { @MainActor [weak self] in
@@ -251,6 +312,17 @@ public final class AdaptyFlowWrapperView: UIView {
                 flowSetup?.end()
             }
         }
+        #if DEBUG
+        let retired = debugRetired
+        if !retired.isEmpty {
+            Task { @MainActor in
+                retired.forEach { entry in
+                    entry.host.close()
+                    entry.setup.end()
+                }
+            }
+        }
+        #endif
         cleanupChild()
     }
 

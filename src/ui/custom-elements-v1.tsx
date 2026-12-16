@@ -396,6 +396,63 @@ async function sendSlotMessage(
   }
 }
 
+// ---- debug (`__DEV__` only): slot conformance trace ----
+
+/** A snapshot delivery as the store saw it. @internal */
+export type CustomElementsTraceDelivery = {
+  viewId: string;
+  subscriptionId: string;
+  delivery: 'reply' | 'event';
+  /** `stale`: not newer by `(epoch, version)` than the set the store holds */
+  outcome: 'applied' | 'stale' | 'malformed';
+  /** The delivered set; `null` when malformed */
+  set: SlotSetV1 | null;
+  problem?: string;
+};
+
+let traceObserver: ((delivery: CustomElementsTraceDelivery) => void) | null =
+  null;
+// One re-subscribe per live subscription
+const resubscribers = new Set<() => void>();
+
+/**
+ * Debug builds only: observes every snapshot delivery of every view; a no-op
+ * in a release bundle.
+ * @internal
+ */
+export function setCustomElementsTraceObserver(
+  observer: ((delivery: CustomElementsTraceDelivery) => void) | null,
+): void {
+  if (!__DEV__) return;
+  traceObserver = observer;
+}
+
+/**
+ * Debug builds only: re-subscribes every live subscription with its own id,
+ * as the app returning to the foreground does. Returns their number; 0 in a
+ * release bundle.
+ * @internal
+ */
+export function resubscribeCustomElements(): number {
+  if (!__DEV__) return 0;
+  const all = [...resubscribers];
+  all.forEach(resubscribe => resubscribe());
+  return all.length;
+}
+
+const trace = (delivery: CustomElementsTraceDelivery): void => {
+  if (!__DEV__ || !traceObserver) return;
+  try {
+    traceObserver(delivery);
+  } catch (error) {
+    Log.warn(
+      'setCustomElementsTraceObserver',
+      () => 'Trace observer failed',
+      () => ({ error }),
+    );
+  }
+};
+
 // ---- store ----
 
 // `set` is the ordering reference, `rendered` the same set without the
@@ -480,15 +537,25 @@ export function useSlotSubscription(
       commit(last.set);
     };
 
-    const receive = (raw: unknown) => {
+    const receive = (raw: unknown, delivery: 'reply' | 'event') => {
       if (!active) return;
       const set = parseSlotSet(raw, viewId);
       if (typeof set === 'string') {
+        trace({
+          viewId,
+          subscriptionId,
+          delivery,
+          outcome: 'malformed',
+          set: null,
+          problem: set,
+        });
         fail(set);
         return;
       }
       const prev = own()?.set ?? null;
       const next = mergeSlotSet(prev, set);
+      const outcome = next !== prev ? 'applied' : 'stale';
+      trace({ viewId, subscriptionId, delivery, outcome, set });
       if (next !== prev) commit(next);
     };
 
@@ -499,7 +566,7 @@ export function useSlotSubscription(
         if (!isObject(event) || event['subscription_id'] !== subscriptionId) {
           return;
         }
-        receive(event['snapshot']);
+        receive(event['snapshot'], 'event');
       },
     );
 
@@ -518,7 +585,7 @@ export function useSlotSubscription(
             if (active) fail('invalid subscribe reply');
             return;
           }
-          receive(success['snapshot']);
+          receive(success['snapshot'], 'reply');
         },
         error =>
           Log.warn(
@@ -535,9 +602,14 @@ export function useSlotSubscription(
     const foreground = AppState?.addEventListener?.('change', status => {
       if (status === 'active' && active) subscribe();
     });
+    const resubscribe = () => {
+      if (active) subscribe();
+    };
+    if (__DEV__) resubscribers.add(resubscribe);
 
     return () => {
       active = false;
+      resubscribers.delete(resubscribe);
       listener.remove();
       foreground?.remove();
       // A late reply of this run is dropped; its subscription is released
