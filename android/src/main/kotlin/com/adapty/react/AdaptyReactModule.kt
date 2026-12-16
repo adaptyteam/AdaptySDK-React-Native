@@ -20,12 +20,13 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
 
     override fun initialize() {
         super.initialize()
-        if (BuildConfig.DEBUG) CustomElementsV1Debug.attach(reactApplicationContext)
+        // Slot conformance trace latches: debug builds only (null in release)
+        customElementsV1DebugHooks?.attach(reactApplicationContext)
         CrossplatformHelper.init(
             reactApplicationContext,
             { eventName, eventData ->
                 // Slot conformance trace: a latched slot-set event never reaches JS
-                val dropped = BuildConfig.DEBUG && CustomElementsV1Debug.dropsEvent(eventName, eventData)
+                val dropped = customElementsV1DebugHooks?.dropsEvent(eventName, eventData) == true
                 if (listenerCount > 0 && !dropped) {
                     val receiver = reactApplicationContext.getJSModule(
                         DeviceEventManagerModule.RCTDeviceEventEmitter::class.java
@@ -86,11 +87,8 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
                 return
             }
         }
-        // Slot conformance trace latches (debug builds); raw JSON, as the POC methods above
-        if (BuildConfig.DEBUG && method == CustomElementsV1Debug.METHOD) {
-            CustomElementsV1Debug.handle(args.getString("args").orEmpty(), promise)
-            return
-        }
+        // Slot conformance trace latches (debug builds only); raw JSON, as the POC methods above
+        if (customElementsV1DebugHooks?.handle(method, args.getString("args").orEmpty(), promise) == true) return
         crossplatformHelper.onMethodCall(args.getString("args").orEmpty(), method) { data ->
             promise.resolve(data)
         }

@@ -101,6 +101,14 @@ android {
         }
     }
 
+    // Slot conformance trace latches (custom elements): compiled into debug variants only;
+    // the release source set binds their seam to null
+    sourceSets {
+        debug.java.srcDirs += 'src/debug/kotlin'
+        libDebug.java.srcDirs += 'src/debug/kotlin'
+        release.java.srcDirs += 'src/release/kotlin'
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

@@ -375,6 +375,14 @@ async function sendSlotMessage(
 ): Promise<boolean> {
   const log = new LogContext().bridge({ methodName: SEND });
   log.start(() => ({ viewId, epoch, handle }));
+  const traced = {
+    type: 'send',
+    viewId,
+    epoch,
+    handle,
+    payload: message,
+  } as const;
+  if (__DEV__) pendingSends += 1;
   try {
     const body = {
       method: SEND,
@@ -388,11 +396,15 @@ async function sendSlotMessage(
     const success = await call(SEND, body);
     const status = isObject(success) ? success['status'] : undefined;
     log.success(() => ({ viewId, handle, status }));
+    trace({ ...traced, status: typeof status === 'string' ? status : null });
     // Only `accepted` means native took the message for dispatch
     return status === 'accepted';
   } catch (error) {
     log.failed(() => ({ viewId, handle, error }));
+    trace({ ...traced, status: null, error: String(error) });
     return false;
+  } finally {
+    if (__DEV__) pendingSends -= 1;
   }
 }
 
@@ -400,6 +412,7 @@ async function sendSlotMessage(
 
 /** A snapshot delivery as the store saw it. @internal */
 export type CustomElementsTraceDelivery = {
+  type: 'delivery';
   viewId: string;
   subscriptionId: string;
   delivery: 'reply' | 'event';
@@ -410,18 +423,36 @@ export type CustomElementsTraceDelivery = {
   problem?: string;
 };
 
-let traceObserver: ((delivery: CustomElementsTraceDelivery) => void) | null =
-  null;
+/** A slot send and the native status it settled with (`null`: the call failed). @internal */
+export type CustomElementsTraceSend = {
+  type: 'send';
+  viewId: string;
+  epoch: number;
+  handle: string;
+  payload: AdaptyFlowMessage;
+  /** `accepted`, `detached`, `queue_full`, `timed_out`, `disabled`, … */
+  status: string | null;
+  error?: string;
+};
+
+/** @internal */
+export type CustomElementsTraceEvent =
+  | CustomElementsTraceDelivery
+  | CustomElementsTraceSend;
+
+let traceObserver: ((event: CustomElementsTraceEvent) => void) | null = null;
 // One re-subscribe per live subscription
 const resubscribers = new Set<() => void>();
+// Sends waiting for their native reply (debug builds)
+let pendingSends = 0;
 
 /**
- * Debug builds only: observes every snapshot delivery of every view; a no-op
- * in a release bundle.
+ * Debug builds only: observes every snapshot delivery and slot send of every
+ * view; a no-op in a release bundle.
  * @internal
  */
 export function setCustomElementsTraceObserver(
-  observer: ((delivery: CustomElementsTraceDelivery) => void) | null,
+  observer: ((event: CustomElementsTraceEvent) => void) | null,
 ): void {
   if (!__DEV__) return;
   traceObserver = observer;
@@ -440,10 +471,23 @@ export function resubscribeCustomElements(): number {
   return all.length;
 }
 
-const trace = (delivery: CustomElementsTraceDelivery): void => {
+/**
+ * Debug builds only: live subscriptions and slot sends waiting for their
+ * native reply; `null` in a release bundle.
+ * @internal
+ */
+export function customElementsTraceState(): {
+  subscriptions: number;
+  pendingSends: number;
+} | null {
+  if (!__DEV__) return null;
+  return { subscriptions: resubscribers.size, pendingSends };
+}
+
+const trace = (event: CustomElementsTraceEvent): void => {
   if (!__DEV__ || !traceObserver) return;
   try {
-    traceObserver(delivery);
+    traceObserver(event);
   } catch (error) {
     Log.warn(
       'setCustomElementsTraceObserver',
@@ -542,6 +586,7 @@ export function useSlotSubscription(
       const set = parseSlotSet(raw, viewId);
       if (typeof set === 'string') {
         trace({
+          type: 'delivery',
           viewId,
           subscriptionId,
           delivery,
@@ -555,7 +600,14 @@ export function useSlotSubscription(
       const prev = own()?.set ?? null;
       const next = mergeSlotSet(prev, set);
       const outcome = next !== prev ? 'applied' : 'stale';
-      trace({ viewId, subscriptionId, delivery, outcome, set });
+      trace({
+        type: 'delivery',
+        viewId,
+        subscriptionId,
+        delivery,
+        outcome,
+        set,
+      });
       if (next !== prev) commit(next);
     };
 

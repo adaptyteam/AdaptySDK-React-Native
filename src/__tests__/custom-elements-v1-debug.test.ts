@@ -1,8 +1,9 @@
 /**
  * Pins the debug latches of the slot conformance trace (design input §4,
  * Task 10): each hook exists on both platforms and is compiled only into
- * debug builds (Swift `#if DEBUG`, Kotlin `BuildConfig.DEBUG`, a compile-time
- * `false` in a release variant), so release builds carry none of them.
+ * debug builds (Swift `#if DEBUG`; Android: the debug source set implements
+ * the seam, the release source set binds it to null), so release builds carry
+ * none of the latch code.
  */
 import fs from 'fs';
 import path from 'path';
@@ -17,7 +18,10 @@ const code = (source: string): string =>
 
 const KOTLIN = 'android/src/main/kotlin/com/adapty/react';
 const IOS_DEBUG = 'ios/AdaptyCustomElementsV1Debug.swift';
-const KOTLIN_DEBUG = `${KOTLIN}/CustomElementsV1Debug.kt`;
+const KOTLIN_DEBUG_DIR = 'android/src/debug/kotlin/com/adapty/react';
+const KOTLIN_RELEASE_DIR = 'android/src/release/kotlin/com/adapty/react';
+const KOTLIN_DEBUG = `${KOTLIN_DEBUG_DIR}/CustomElementsV1Debug.kt`;
+const SEAM = 'customElementsV1DebugHooks';
 
 /** Per line: compiled only with DEBUG (inside the `#if DEBUG` branch of an enclosing block). */
 function swiftDebugLines(source: string): boolean[] {
@@ -38,25 +42,6 @@ function swiftDebugLines(source: string): boolean[] {
       return true;
     }
     return stack.some(frame => frame.debug && !frame.inElse);
-  });
-}
-
-/** Per line: under `BuildConfig.DEBUG`, on the same line or in an `if (BuildConfig.DEBUG …) {` block. */
-function kotlinGuardedLines(source: string): boolean[] {
-  let depth = 0;
-  let guardDepth: number | null = null;
-  return source.split('\n').map(line => {
-    const guarded = guardDepth !== null || line.includes('BuildConfig.DEBUG');
-    if (
-      guardDepth === null &&
-      /\bif \(BuildConfig\.DEBUG\b.*\{\s*$/.test(line)
-    ) {
-      guardDepth = depth;
-    }
-    depth +=
-      (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
-    if (guardDepth !== null && depth <= guardDepth) guardDepth = null;
-    return guarded;
   });
 }
 
@@ -125,55 +110,95 @@ describe('ios debug latches', () => {
 });
 
 describe('android debug latches', () => {
-  const files = fs
-    .readdirSync(path.join(ROOT, KOTLIN))
-    .filter(name => name.endsWith('.kt'))
-    .map(name => `${KOTLIN}/${name}`);
+  const ktFiles = (dir: string) =>
+    fs
+      .readdirSync(path.join(ROOT, dir))
+      .filter(name => name.endsWith('.kt'))
+      .map(name => `${dir}/${name}`);
 
-  it.each(files.filter(file => file !== KOTLIN_DEBUG))(
-    '%s reaches the hooks only under BuildConfig.DEBUG',
+  it.each(ktFiles(KOTLIN))(
+    '%s carries no latch code, only the null-safe seam',
     file => {
       const source = code(read(file));
-      const guarded = kotlinGuardedLines(source);
-      const outside = source
-        .split('\n')
-        .filter(
-          (line, index) =>
-            /\bCustomElementsV1Debug\.|\bDebugHostControl\(/.test(line) &&
-            !guarded[index],
-        );
-      expect(outside).toEqual([]);
+      expect(source).not.toMatch(/\bCustomElementsV1Debug\b(?!Hooks)/);
+      expect(source).not.toMatch(
+        /adapty_debug_custom_elements|custom_elements_debug_trace|DebugHostControl|\bretired\b|bindReleased|replaceHost|BuildConfig\.DEBUG\s*&&/,
+      );
+      // Every use of the seam is a safe call: null in release builds
+      const uses = source.match(new RegExp(`\\b${SEAM}\\b.?.?`, 'g')) ?? [];
+      expect(uses.every(use => use === `${SEAM}?.`)).toBe(true);
     },
   );
 
-  it('wires every latch of the trace', () => {
+  it('binds the seam to null in the release source set and nothing else', () => {
+    expect(ktFiles(KOTLIN_RELEASE_DIR)).toEqual([
+      `${KOTLIN_RELEASE_DIR}/CustomElementsV1DebugBinding.kt`,
+    ]);
+    const lines = code(
+      read(`${KOTLIN_RELEASE_DIR}/CustomElementsV1DebugBinding.kt`),
+    )
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+    expect(lines).toEqual([
+      'package com.adapty.react',
+      `internal val ${SEAM}: CustomElementsV1DebugHooks? = null`,
+    ]);
+  });
+
+  it('implements the seam in the debug source set only', () => {
+    expect(
+      code(read(`${KOTLIN_DEBUG_DIR}/CustomElementsV1DebugBinding.kt`)),
+    ).toContain(
+      `internal val ${SEAM}: CustomElementsV1DebugHooks? = CustomElementsV1Debug`,
+    );
+    expect(code(read(KOTLIN_DEBUG))).toMatch(
+      /internal object CustomElementsV1Debug : CustomElementsV1DebugHooks\b/,
+    );
+    expect(code(read(KOTLIN_DEBUG))).toContain(
+      'const val METHOD = "adapty_debug_custom_elements"',
+    );
+  });
+
+  it('compiles the debug source set into debug variants and the release one into release', () => {
+    const gradle = code(read('android/build.gradle'));
+    for (const line of [
+      "debug.java.srcDirs += 'src/debug/kotlin'",
+      "libDebug.java.srcDirs += 'src/debug/kotlin'",
+      "release.java.srcDirs += 'src/release/kotlin'",
+    ]) {
+      expect(gradle).toContain(line);
+    }
+    expect(gradle).not.toMatch(/main\.java\.srcDirs \+= 'src\/(debug|release)/);
+  });
+
+  it('wires every latch of the trace through the seam', () => {
     const adapter = code(read(`${KOTLIN}/AdaptyCustomElementsV1.kt`));
     const module = code(read(`${KOTLIN}/AdaptyReactModule.kt`));
     const manager = code(read(`${KOTLIN}/AdaptyFlowViewManager.kt`));
     expect(adapter).toMatch(
-      /fun mount\(child: View\)[\s\S]*?CustomElementsV1Debug\.holdsBind\(/,
+      new RegExp(
+        `fun mount\\(child: View\\)[\\s\\S]*?${SEAM}\\?\\.holdsBind\\(`,
+      ),
     );
     expect(adapter).toMatch(
-      /private fun sample\([\s\S]*?CustomElementsV1Debug\.holdsSample\(/,
+      new RegExp(`private fun sample\\([\\s\\S]*?${SEAM}\\?\\.holdsSample\\(`),
     );
     expect(adapter).toMatch(
-      /private inline fun telemetry\([\s\S]*?CustomElementsV1Debug\.trace\(/,
+      new RegExp(
+        `private inline fun telemetry\\([\\s\\S]*?${SEAM}\\?\\.trace\\(`,
+      ),
     );
     // Dropped in the plugin event callback, before the JS emitter
     expect(module).toMatch(
-      /CrossplatformHelper\.init\([\s\S]*?CustomElementsV1Debug\.dropsEvent\(eventName, eventData\)[\s\S]*?\.emit\(/,
+      new RegExp(
+        `CrossplatformHelper\\.init\\([\\s\\S]*?${SEAM}\\?\\.dropsEvent\\(eventName, eventData\\)[\\s\\S]*?\\.emit\\(`,
+      ),
     );
-    expect(module).toMatch(/method == CustomElementsV1Debug\.METHOD/);
-    expect(manager).toMatch(/fun replaceHost\(viewId: String\)/);
-    expect(manager).toMatch(/fun closeRetired\(viewId: String\?\)/);
-  });
-
-  it('declares the debug object and its method', () => {
-    const source = code(read(KOTLIN_DEBUG));
-    expect(source).toMatch(/internal object CustomElementsV1Debug\b/);
-    expect(source).toContain(
-      'const val METHOD = "adapty_debug_custom_elements"',
-    );
+    expect(module).toContain(`${SEAM}?.handle(method,`);
+    expect(manager).toContain(`${SEAM}?.attachManager(this)`);
+    expect(manager).toContain(`${SEAM}?.childRemoved(child)`);
+    expect(manager).toContain(`${SEAM}?.viewDropped(view)`);
   });
 });
 

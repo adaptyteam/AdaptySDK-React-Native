@@ -97,7 +97,7 @@ public final class AdaptyFlowWrapperView: UIView {
     public func unmountCustomElementChild(_ child: UIView) -> Bool {
         if v1Host?.unmount(child) == true { return true }
         #if DEBUG
-        AdaptyCustomElementsV1Debug.dropHeldBind(child)
+        AdaptyCustomElementsV1Debug.heldBindRemoved(child)
         if debugRetired.contains(where: { $0.host.unmount(child) }) { return true }
         #endif
         return AdaptyCustomElementsV1.slotMarker(of: child) != nil

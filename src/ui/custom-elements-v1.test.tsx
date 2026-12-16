@@ -82,10 +82,12 @@ import {
   mergeSlotSet,
   parseSlotSet,
   resetCustomElementsProtocol,
+  customElementsTraceState,
   resubscribeCustomElements,
   setCustomElementsTraceObserver,
   slotKeyV1,
   type CustomElementsTraceDelivery,
+  type CustomElementsTraceEvent,
 } from './custom-elements-v1';
 
 const EVENT = FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID;
@@ -1601,10 +1603,16 @@ describe('custom elements v1: wire fixtures', () => {
 describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
   const dev = globalThis as unknown as { __DEV__: boolean };
   let deliveries: CustomElementsTraceDelivery[];
+  let events: CustomElementsTraceEvent[];
+  const observe = (event: CustomElementsTraceEvent) => {
+    events.push(event);
+    if (event.type === 'delivery') deliveries.push(event);
+  };
 
   beforeEach(() => {
     deliveries = [];
-    setCustomElementsTraceObserver(delivery => deliveries.push(delivery));
+    events = [];
+    setCustomElementsTraceObserver(observe);
   });
 
   afterEach(() => {
@@ -1660,12 +1668,84 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
   it('does nothing in a release bundle', async () => {
     dev.__DEV__ = false;
     await mountWith(id => fixtureSet('event-first-offer', id));
-    setCustomElementsTraceObserver(delivery => deliveries.push(delivery));
+    setCustomElementsTraceObserver(observe);
     await emitSet(slotSet(1, 4, [slot()]));
+    await lastProps().sendMessage({ probe: 'A' });
 
-    expect(deliveries).toEqual([]);
+    expect(events).toEqual([]);
     expect(resubscribeCustomElements()).toBe(0);
+    expect(customElementsTraceState()).toBeNull();
     expect(subscribes).toHaveLength(1);
+  });
+
+  it('reports the native status every send settled with', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    const viewId = lastSubscribe().viewId;
+    await lastProps().sendMessage({ probe: 'A' });
+    sendResponse = async () =>
+      JSON.stringify({ success: { status: 'detached' } });
+    await lastProps().sendMessage({ probe: 'B' });
+    sendResponse = async () => {
+      throw new Error('bridge down');
+    };
+    await lastProps().sendMessage({ probe: 'C' });
+
+    expect(events.filter(event => event.type === 'send')).toEqual([
+      {
+        type: 'send',
+        viewId,
+        epoch: 1,
+        handle: 'h1',
+        payload: { probe: 'A' },
+        status: 'accepted',
+      },
+      {
+        type: 'send',
+        viewId,
+        epoch: 1,
+        handle: 'h1',
+        payload: { probe: 'B' },
+        status: 'detached',
+      },
+      expect.objectContaining({
+        payload: { probe: 'C' },
+        status: null,
+        error: expect.stringContaining('bridge down'),
+      }),
+    ]);
+  });
+
+  it('counts live subscriptions and sends waiting for native', async () => {
+    expect(customElementsTraceState()).toEqual({
+      subscriptions: 0,
+      pendingSends: 0,
+    });
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    let settle: (raw: string) => void = () => undefined;
+    sendResponse = () =>
+      new Promise<string>(resolve => {
+        settle = resolve;
+      });
+    const sent = lastProps().sendMessage({ probe: 'A' });
+    await act(async () => undefined);
+    expect(customElementsTraceState()).toEqual({
+      subscriptions: 1,
+      pendingSends: 1,
+    });
+
+    settle(JSON.stringify({ success: { status: 'accepted' } }));
+    await expect(sent).resolves.toBe(true);
+    expect(customElementsTraceState()).toEqual({
+      subscriptions: 1,
+      pendingSends: 0,
+    });
+
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    expect(customElementsTraceState()).toEqual({
+      subscriptions: 0,
+      pendingSends: 0,
+    });
   });
 
   it('is not part of the public API', () => {
@@ -1674,6 +1754,7 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
     for (const name of [
       'setCustomElementsTraceObserver',
       'resubscribeCustomElements',
+      'customElementsTraceState',
     ]) {
       expect(ui).not.toHaveProperty(name);
       expect(root).not.toHaveProperty(name);
