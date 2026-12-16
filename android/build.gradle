@@ -10,8 +10,11 @@ if (project.extensions.findByName('kotlin') == null) {
 }
 
 apply plugin: 'maven-publish'
-// POC: Compose compiler for the custom element sizing adapter
-apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+// POC: Compose compiler for the custom element sizing adapter. Kotlin 2.x: the Compose compiler Gradle
+// plugin; Kotlin 1.9.x (RN 0.75 floor): the compiler extension set in composeOptions below
+if (project.ext.adaptyKotlinMajor >= 2) {
+    apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+}
 
 // Expose package.json version to gradle
 apply from: 'version.gradle'
@@ -27,9 +30,11 @@ if (isNewArchitectureEnabled()) {
 
 buildscript {
     def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['adapty_kotlinVersion']
-    // POC (L5): the Compose compiler plugin exists from Kotlin 2.0 and must match the Kotlin plugin version
-    if (!(kotlin_version.toString() ==~ /^[2-9]\..*/)) {
-        throw new GradleException("react-native-adapty custom elements POC requires Kotlin 2.x (rootProject.ext.kotlinVersion), got $kotlin_version")
+    // The Compose compiler plugin exists from Kotlin 2.0 and must match the Kotlin plugin version
+    project.ext.adaptyKotlinMajor = kotlin_version.toString().tokenize('.')[0].toInteger()
+    // Kotlin 1.9.x pairs with Compose compiler 1.5.14 (Kotlin 1.9.24 only)
+    if (project.ext.adaptyKotlinMajor < 2 && kotlin_version.toString() != '1.9.24') {
+        throw new GradleException("react-native-adapty custom elements require Kotlin 1.9.24 or 2.x (rootProject.ext.kotlinVersion), got $kotlin_version")
     }
 
     repositories {
@@ -43,7 +48,9 @@ buildscript {
         // noinspection DifferentKotlinGradleVersion
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
         // POC: consumers need not supply the Compose compiler plugin on their root classpath
-        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
+        if (project.ext.adaptyKotlinMajor >= 2) {
+            classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
+        }
     }
 }
 
@@ -120,6 +127,11 @@ android {
     buildFeatures {
         buildConfig true
         compose true
+    }
+    if (project.ext.adaptyKotlinMajor < 2) {
+        composeOptions {
+            kotlinCompilerExtensionVersion '1.5.14'
+        }
     }
 }
 
