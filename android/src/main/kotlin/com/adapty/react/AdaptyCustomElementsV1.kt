@@ -36,7 +36,7 @@ private inline fun telemetry(event: String, fields: () -> JSONObject) {
 }
 
 internal object AdaptyCustomElementsV1 {
-    /** Exported as the `customElementsProtocol` constant; `null` selects the legacy POC path (D5) */
+    /** Exported as the `customElementsProtocol` constant; `null` yields an ordinary flow (no custom elements) */
     val protocol: Int? = if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) 1 else null
 
     private val uiHelper: CrossplatformUiHelper? by safeInject<CrossplatformUiHelper>()
@@ -59,7 +59,7 @@ internal object AdaptyCustomElementsV1 {
 /** A v1 slot marker: the slot's key and the offer token its frame was laid out for. */
 internal class SlotMarkerV1(val key: SlotKey, val token: Long)
 
-/** nativeID "<epoch>:<handle>:<token>"; null for any other child (legacy slots included) */
+/** nativeID "<epoch>:<handle>:<token>"; null for any other child */
 internal fun slotMarkerV1(view: View): SlotMarkerV1? {
     val nativeId = view.getTag(R.id.view_tag_native_id) as? String ?: return null
     val parts = nativeId.split(':')

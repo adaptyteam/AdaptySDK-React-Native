@@ -354,6 +354,19 @@ describe('custom elements v1: protocol selection and first commit', () => {
     expect(slotNodes()).toHaveLength(0);
   });
 
+  it('originBoundaryOverridesUserDirection', async () => {
+    const userStyle = { direction: 'rtl' as const };
+    await render(view({ style: userStyle }));
+
+    expect(hostProps().style).toEqual([userStyle, { direction: 'ltr' }]);
+  });
+
+  it('originBoundaryWithoutUserStyle', async () => {
+    await render(view());
+
+    expect(hostProps().style).toEqual([undefined, { direction: 'ltr' }]);
+  });
+
   it.each<[string, () => void]>([
     [
       'no getConstants',

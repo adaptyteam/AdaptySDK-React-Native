@@ -227,7 +227,7 @@ public final class RNAdaptyImpl: NSObject {
         completion: @escaping (String) -> Void
     ) {
         #if DEBUG
-        // Slot conformance trace latches; raw JSON, 
+        // Slot conformance trace latches; raw JSON in, raw JSON out, bypassing AdaptyPlugin
         if method == AdaptyCustomElementsV1Debug.method {
             Task { @MainActor in completion(AdaptyCustomElementsV1Debug.handle(args)) }
             return
