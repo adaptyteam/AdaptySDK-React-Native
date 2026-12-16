@@ -1,4 +1,5 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+@file:OptIn(InternalAdaptyApi::class)
 
 package com.adapty.react
 
@@ -8,6 +9,8 @@ import androidx.lifecycle.ViewModelStoreOwner
 import com.adapty.internal.crossplatform.ui.Dependencies.safeInject
 import com.adapty.internal.crossplatform.ui.FlowUiManager
 import com.adapty.internal.crossplatform.ui.FlowView
+import com.adapty.internal.crossplatform.ui.PluginElementSession
+import com.adapty.internal.utils.InternalAdaptyApi
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.UIManager
@@ -48,12 +51,15 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         var rerunPending = false
         /** Looks the owner up again on window attachment while a setup is pending, as dev's view.post */
         var attachRetry: View.OnAttachStateChangeListener? = null
-        /** Host this view opened; closed by identity so a newer host with the same view id survives */
+        /** Legacy POC host this view opened; closed by identity so a newer host with the same view id survives */
         var host: CustomElementHost? = null
+        /** v1: the plugin session this view opened (one host incarnation) and its Fabric child leases */
+        var session: PluginElementSession? = null
+        var v1: CustomElementsV1Host? = null
         var token: SetupToken? = null
-        /** Removes the host width and mount listeners of the applied setup */
+        /** Removes the mount listener (and the legacy host width listener) of the applied setup */
         var stopObserving: (() -> Unit)? = null
-        // POC: RN children are custom element slots; they live inside the flow, not in FlowView.
+        // RN children are custom element slots; they live inside the flow, not in FlowView.
         // Fabric sees this logical list until removeViewAt
         val children = mutableListOf<View>()
     }
@@ -78,6 +84,10 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         // Retry, token and host closed first: late callbacks and re-attaches cannot set up or register anything
         state?.token?.close()
         state?.stopObserving?.invoke()
+        // v1: leases released, then the session ends (its attachments retire); clearFlowView then
+        // releases the kept hosted hosts
+        state?.v1?.close()
+        state?.session?.close()
         state?.host?.let(AdaptyCustomElementSlots::close)
         // Clears view model data and the platform view entry this view registered
         flowUiManager?.clearFlowView(view)
@@ -178,40 +188,57 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         removed.forEach { unmountSlot(parent, it) }
     }
 
-    // Binds only to an attached instance with the same attach_seq; a late insert of an old slot stays unbound
+    // v1: binds to the live slot lease of its key. Legacy: binds only to an attached instance with
+    // the same attach_seq. A late insert of an old slot stays unbound
     private fun mountSlot(parent: FlowView, child: View) {
-        val viewId = states[parent]?.applied?.viewId ?: return
+        val state = states[parent] ?: return
+        state.v1?.let { v1 ->
+            v1.mount(child)
+            return
+        }
+        val viewId = state.applied?.viewId ?: return
         val slotId = customElementSlotId(child) ?: return
         val instanceId = slotId.instanceId ?: return
         AdaptyCustomElementSlots.bind(child, viewId, instanceId, slotId.attachSeq)
     }
 
-    // Idempotent: unbinds only if the instance still holds this exact child
+    // Idempotent: unbinds only if the instance (v1: the lease) still holds this exact child
     private fun unmountSlot(parent: FlowView, child: View) {
-        val viewId = states[parent]?.applied?.viewId ?: return
+        val state = states[parent] ?: return
+        state.v1?.let { v1 ->
+            v1.unmount(child)
+            return
+        }
+        val viewId = state.applied?.viewId ?: return
         val instanceId = customElementSlotId(child)?.instanceId ?: return
         AdaptyCustomElementSlots.unbind(child, viewId, instanceId)
     }
 
-    /** Host width from every layout of the flow view; slot samples after every Fabric mount batch */
+    /** Slot samples after every Fabric mount batch */
+    private fun observeMounts(reactContext: ThemedReactContext, didMount: () -> Unit): () -> Unit {
+        val uiManager = UIManagerHelper.getUIManager(reactContext, UIManagerType.FABRIC)
+        val mountListener = object : UIManagerListener {
+            override fun willDispatchViewUpdates(uiManager: UIManager) = Unit
+            override fun willMountItems(uiManager: UIManager) = Unit
+            override fun didMountItems(uiManager: UIManager) = didMount()
+            override fun didDispatchMountItems(uiManager: UIManager) = Unit
+            override fun didScheduleMountItems(uiManager: UIManager) = Unit
+        }
+        uiManager?.addUIManagerEventListener(mountListener)
+        return { uiManager?.removeUIManagerEventListener(mountListener) }
+    }
+
+    /** Legacy POC: host width from every layout of the flow view, plus the mount samples */
     private fun observe(view: FlowView, reactContext: ThemedReactContext, host: CustomElementHost): () -> Unit {
         host.updateWidth(view.width)
         val widthListener = View.OnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             host.updateWidth(right - left)
         }
         view.addOnLayoutChangeListener(widthListener)
-        val uiManager = UIManagerHelper.getUIManager(reactContext, UIManagerType.FABRIC)
-        val mountListener = object : UIManagerListener {
-            override fun willDispatchViewUpdates(uiManager: UIManager) = Unit
-            override fun willMountItems(uiManager: UIManager) = Unit
-            override fun didMountItems(uiManager: UIManager) = host.didMount()
-            override fun didDispatchMountItems(uiManager: UIManager) = Unit
-            override fun didScheduleMountItems(uiManager: UIManager) = Unit
-        }
-        uiManager?.addUIManagerEventListener(mountListener)
+        val stopMounts = observeMounts(reactContext, host::didMount)
         return {
             view.removeOnLayoutChangeListener(widthListener)
-            uiManager?.removeUIManagerEventListener(mountListener)
+            stopMounts()
         }
     }
 
@@ -226,6 +253,10 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state.token?.close()
         state.stopObserving?.invoke()
         state.stopObserving = null
+        state.v1?.close()
+        state.v1 = null
+        state.session?.close()
+        state.session = null
         state.host?.let(AdaptyCustomElementSlots::close)
         state.host = null
         state.applied = setup
@@ -240,7 +271,34 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
             }
         }
         val viewId = setup.viewId
-        // An empty type set keeps the app's global resolver
+        val onEvent = { eventViewId: String, eventId: String, eventData: String ->
+            if (eventViewId == viewId) emit(eventId, eventData)
+        }
+
+        if (setup.types.isNotEmpty() && AdaptyCustomElementsV1.protocol != null) {
+            // v1 (JS reads the same protocol constant): the plugin owns the slots. No session
+            // (façade unavailable) is the ordinary flow with the app's resolver
+            val session = AdaptyCustomElementsV1.sessions()
+                ?.openForSetup(setup.viewId, setup.types, AdaptyCustomElementsV1.protocol)
+            if (session != null) {
+                val v1 = CustomElementsV1Host(session)
+                state.session = session
+                state.v1 = v1
+                state.stopObserving = observeMounts(reactContext, v1::didMountItems)
+            }
+            flowUiManager.setupFlowView(
+                view,
+                activityOwner,
+                setup.flowJson,
+                viewId,
+                session,
+                onEvent,
+                { token.isActive },
+            )
+            return true
+        }
+
+        // Legacy POC path; an empty type set keeps the app's global resolver
         val resolver = setup.types.takeIf { it.isNotEmpty() }?.let { types ->
             val host = AdaptyCustomElementSlots.open(viewId, types, emit)
             state.host = host
@@ -253,10 +311,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
             activityOwner,
             setup.flowJson,
             viewId,
-            { eventViewId, eventId, eventData ->
-                if (eventViewId != viewId) return@setupFlowView
-                emit(eventId, eventData)
-            },
+            onEvent,
             resolver,
             { token.isActive },
         )

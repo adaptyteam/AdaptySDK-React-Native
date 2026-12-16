@@ -14,4 +14,8 @@ abstract class AdaptyReactModuleSpec(context: ReactApplicationContext) :
     abstract fun addListener(eventName: String)
 
     abstract fun removeListeners(count: Double)
+
+    protected abstract fun getTypedExportedConstants(): Map<String, Any?>
+
+    override fun getConstants(): Map<String, Any?> = getTypedExportedConstants()
 }

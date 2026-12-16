@@ -45,6 +45,16 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
 
     override fun getName(): String = NAME
 
+    // Read synchronously by JS before the first custom element host mounts (D8)
+    override fun getTypedExportedConstants(): Map<String, Any?> =
+        hashMapOf("customElementsProtocol" to AdaptyCustomElementsV1.protocol)
+
+    override fun invalidate() {
+        // Custom element subscriptions and sessions belong to this JS runtime
+        AdaptyCustomElementsV1.closeRuntime()
+        super.invalidate()
+    }
+
     @ReactMethod
     override fun addListener(eventName: String) {
         listenerCount += 1
@@ -61,7 +71,8 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     override fun handle(method: String, args: ReadableMap, promise: Promise) {
-        // POC: custom element methods answer with raw JSON, not a crossplatform response
+        // Legacy POC: these custom element methods answer with raw JSON, not a crossplatform
+        // response. The v1 methods go through the plugin like any other request
         when (method) {
             "flow_view_sync" -> {
                 flowViewSync(args.getString("args").orEmpty(), promise)

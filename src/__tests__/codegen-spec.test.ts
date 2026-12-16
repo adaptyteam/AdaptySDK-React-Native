@@ -19,6 +19,14 @@ interface MethodSchema {
   };
 }
 
+interface ConstantsAnnotation extends TypeAnnotation {
+  properties?: {
+    name: string;
+    optional: boolean;
+    typeAnnotation: TypeAnnotation & { typeAnnotation?: TypeAnnotation };
+  }[];
+}
+
 interface ModuleSchema {
   moduleName: string;
   spec: { methods: MethodSchema[] };
@@ -68,12 +76,37 @@ describe('RNAdapty codegen spec', () => {
       ],
       ['addListener', ['StringTypeAnnotation'], 'VoidTypeAnnotation'],
       ['removeListeners', ['NumberTypeAnnotation'], 'VoidTypeAnnotation'],
+      ['getConstants', [], 'ObjectTypeAnnotation'],
     ]);
 
     const handle = module.spec.methods.find(m => m.name === 'handle');
     expect(handle?.typeAnnotation.returnTypeAnnotation.elementType?.type).toBe(
       'StringTypeAnnotation',
     );
+  });
+
+  it('declares the custom elements protocol as an optional nullable number constant', () => {
+    const getConstants = parseSpec().spec.methods.find(
+      m => m.name === 'getConstants',
+    );
+    const returned = getConstants?.typeAnnotation.returnTypeAnnotation as
+      | ConstantsAnnotation
+      | undefined;
+    expect(
+      returned?.properties?.map(p => [
+        p.name,
+        p.optional,
+        p.typeAnnotation.type,
+        p.typeAnnotation.typeAnnotation?.type,
+      ]),
+    ).toEqual([
+      [
+        'customElementsProtocol',
+        true,
+        'NullableTypeAnnotation',
+        'NumberTypeAnnotation',
+      ],
+    ]);
   });
 
   it('is wired by package.json codegenConfig', () => {
@@ -111,9 +144,10 @@ describe('RNAdapty codegen spec', () => {
       ],
     );
 
-    // Promise methods take the promise as a trailing native parameter
+    // Promise methods take the promise as a trailing native parameter;
+    // constants come from the generated spec's typed getter
     const expected = parseSpec().spec.methods.map(m => [
-      m.name,
+      m.name === 'getConstants' ? 'getTypedExportedConstants' : m.name,
       m.typeAnnotation.params.length +
         (m.typeAnnotation.returnTypeAnnotation.type === 'PromiseTypeAnnotation'
           ? 1
@@ -124,6 +158,7 @@ describe('RNAdapty codegen spec', () => {
       ['handle', 3],
       ['addListener', 1],
       ['removeListeners', 1],
+      ['getTypedExportedConstants', 0],
     ]);
   });
 });
