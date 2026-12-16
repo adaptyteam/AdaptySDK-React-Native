@@ -30,6 +30,11 @@ enum AdaptyCustomElementsV1 {
     nonisolated static let protocolVersion: Int? = nil
     #endif
 
+    /// Methods that enter through `AdaptyPlugin.executeCustomElementRequest` (ordered, synchronous on main)
+    nonisolated static let orderedMethods: Set<String> = [
+        SlotWire.methodSubscribe, SlotWire.methodUnsubscribe, SlotWire.methodSend, SlotWire.methodSurrender,
+    ]
+
     /// The JS runtime is gone: subscriptions and sessions end, live occurrences fall back
     static func closeRuntime() {
         AdaptyPlugin.customElementSessions.closeRuntime()

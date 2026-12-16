@@ -1,7 +1,7 @@
 import Foundation
 import Adapty
 import AdaptyUI
-import AdaptyPlugin
+@_spi(AdaptyCustomElementsHosting) import AdaptyPlugin
 
 enum Log {
     typealias Category = AdaptyPlugin.LogCategory
@@ -233,6 +233,21 @@ public final class RNAdaptyImpl: NSObject {
             return
         }
         #endif
+        // Custom element calls keep the module queue's order up to the attachment FIFO: one hop to
+        // main, then a synchronous decode and enqueue (no per-call Task, no off-main decode).
+        // Results are never awaited in order, so pending sends overlap.
+        if AdaptyCustomElementsV1.orderedMethods.contains(method) {
+            let json = Data(args.utf8)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let known = AdaptyPlugin.executeCustomElementRequest(method: method, withJson: json) {
+                        completion($0.asAdaptyJsonString)
+                    }
+                    if !known { completion(AdaptyJsonData.failure(nil).asAdaptyJsonString) }
+                }
+            }
+            return
+        }
         Task {
             let response = await AdaptyPlugin.execute(
                 method: method,
