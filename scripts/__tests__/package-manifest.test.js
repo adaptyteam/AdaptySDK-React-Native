@@ -138,6 +138,10 @@ describe('new architecture under SwiftPM', () => {
     );
   });
 
+  it('compiles the Swift target on the new architecture (custom elements protocol constant)', () => {
+    expect(targetBlock('AdaptyReactNative')).toMatch(/swiftSettings:[^\]]*\.define\("RCT_NEW_ARCH_ENABLED"\)/);
+  });
+
   it('compiles the ObjC++ target on the new architecture with the prebuilt React ABI', () => {
     const block = targetBlock('AdaptyReactNativeObjC');
     expect(block).toMatch(/cSettings:[^\]]*\.define\("RCT_NEW_ARCH_ENABLED", to: "1"\)/);

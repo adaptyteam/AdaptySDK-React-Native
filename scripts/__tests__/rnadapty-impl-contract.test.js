@@ -11,7 +11,14 @@ const fs = require('fs');
 const path = require('path');
 
 const IOS = path.join(__dirname, '..', '..', 'ios');
-const EXPECTED = ['handle:args:completion:', 'hasListeners', 'initWithSendEvent:', 'supportedEvents'];
+const EXPECTED = [
+  'customElementsProtocol',
+  'handle:args:completion:',
+  'hasListeners',
+  'initWithSendEvent:',
+  'invalidate',
+  'supportedEvents',
+];
 
 /** Selectors of a hand-declared `@interface <cls> … @end`, minus NS_UNAVAILABLE ones. */
 function declaredSelectors(source, cls) {
@@ -61,6 +68,10 @@ describe('Swift wrapper views ObjC contract', () => {
       extra: {
         customElementTypes: /@objc\(customElementTypes\) public var customElementTypes: \[String\]/,
         dispose: /@objc\(dispose\)\s*public func dispose\(\)/,
+        // custom elements v1
+        'mountCustomElementChild:': /@objc\(mountCustomElementChild:\)\s*public func mountCustomElementChild\(_ child: UIView\) -> Bool/,
+        'unmountCustomElementChild:': /@objc\(unmountCustomElementChild:\)\s*public func unmountCustomElementChild\(_ child: UIView\) -> Bool/,
+        customElementsDidMount: /@objc\(customElementsDidMount\)\s*public func customElementsDidMount\(\)/,
       },
     },
     {

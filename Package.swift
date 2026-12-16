@@ -97,13 +97,15 @@ let package = Package(
             path: "ios",
             sources: [
                 "AdaptyCustomElements.swift",
+                "AdaptyCustomElementsV1.swift",
                 "AdaptyFlowViewManager.swift",
                 "AdaptyFlowWrapperView.swift",
                 "AdaptyOnboardingViewManager.swift",
                 "AdaptyOnboardingWrapperView.swift",
                 "RNAdaptyImpl.swift"
             ],
-            swiftSettings: [.swiftLanguageMode(.v5)])
+            // The new architecture as in the ObjC target (custom elements protocol constant)
+            swiftSettings: [.swiftLanguageMode(.v5), .define("RCT_NEW_ARCH_ENABLED")])
     ],
     cxxLanguageStandard: .cxx20
 )

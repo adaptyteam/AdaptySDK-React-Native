@@ -83,7 +83,25 @@ public final class RNAdaptyImpl: NSObject {
             "on_installation_details_success",
             "on_installation_details_fail",
             "flow_view_custom_element_state",
+            // Custom elements v1: emitted through AdaptyPlugin.sharedEventHandler, never queued
+            "flow_view_custom_elements_changed",
         ]
+    }
+
+    /// `customElementsProtocol` module constant: 1 on Fabric, nil (JS null) otherwise
+    @objc(customElementsProtocol)
+    public static var customElementsProtocol: NSNumber? {
+        AdaptyCustomElementsV1.protocolVersion.map { NSNumber(value: $0) }
+    }
+
+    /// Module invalidation (reload, teardown): this JS runtime's custom element sessions end
+    @objc(invalidate)
+    public func invalidate() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { AdaptyCustomElementsV1.closeRuntime() }
+        } else {
+            DispatchQueue.main.async { AdaptyCustomElementsV1.closeRuntime() }
+        }
     }
 
     // RN doesn't like when events fire

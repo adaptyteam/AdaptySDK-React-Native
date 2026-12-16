@@ -9,12 +9,16 @@
 using namespace facebook::react;
 
 NS_ASSUME_NONNULL_BEGIN
-// Mirrors the Swift class by hand; never import any *-Swift.h here
+// Mirrors the Swift class by hand; never import any *-Swift.h here.
+// Custom elements v1 (AdaptyCustomElementsV1.swift): the child methods return NO for a child that is not a v1 slot
 @interface AdaptyFlowWrapperView : UIView
 @property (nonatomic, strong) NSString *viewId;
 @property (nonatomic, strong) NSString *flowJson;
 @property (nonatomic, copy) NSArray<NSString *> *customElementTypes;
 - (void)dispose;
+- (BOOL)mountCustomElementChild:(UIView *)child;
+- (BOOL)unmountCustomElementChild:(UIView *)child;
+- (void)customElementsDidMount;
 @end
 
 // POC: Swift registry of custom element slots (AdaptyCustomElements.swift)
@@ -91,9 +95,13 @@ static BOOL AdaptyCustomElementSlotParse(UIView *view, NSString *_Nullable *_Non
 }
 
 // Custom element slots are not mounted here: the flow adopts them inside its SwiftUI tree.
-// A slot that does not match an attached instance stays unbound (a late insert of an old slot).
+// v1 slots ("<epoch>:<handle>:<token>") are adopted by their native lease; a stale one stays unbound.
+// A legacy slot that does not match an attached instance stays unbound (a late insert of an old slot).
 - (void)mountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
+  if ([_wrapper mountCustomElementChild:childComponentView]) {
+    return;
+  }
   NSString *instanceId = nil;
   NSInteger attachSeq = -1;
   if (!AdaptyCustomElementSlotParse(childComponentView, &instanceId, &attachSeq)) {
@@ -105,9 +113,13 @@ static BOOL AdaptyCustomElementSlotParse(UIView *view, NSString *_Nullable *_Non
   }
 }
 
-// Idempotent: unbinds only if the instance still holds this exact child
+// Idempotent: unbinds only if the instance (v1: the lease) still holds this exact child
 - (void)unmountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
+  if ([_wrapper unmountCustomElementChild:childComponentView]) {
+    [childComponentView removeFromSuperview];
+    return;
+  }
   NSString *instanceId = nil;
   NSInteger attachSeq = -1;
   if (!AdaptyCustomElementSlotParse(childComponentView, &instanceId, &attachSeq)) {
@@ -124,6 +136,7 @@ static BOOL AdaptyCustomElementSlotParse(UIView *view, NSString *_Nullable *_Non
 - (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
                withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
 {
+  [_wrapper customElementsDidMount];
   [AdaptyCustomElementSlots didMountForViewId:_wrapper.viewId];
 }
 

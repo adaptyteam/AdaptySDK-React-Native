@@ -17,6 +17,7 @@ const code = (source: string): string =>
 
 const ADAPTERS = [
   { platform: 'android', file: `${KOTLIN}/AdaptyCustomElementsV1.kt` },
+  { platform: 'ios', file: 'ios/AdaptyCustomElementsV1.swift' },
 ];
 
 describe.each(ADAPTERS)('$platform v1 adapter', ({ file }) => {
@@ -92,5 +93,75 @@ describe('android v1 wiring', () => {
 
   it('samples bound slots after every Fabric mount batch', () => {
     expect(manager).toMatch(/didMountItems\(uiManager: UIManager\)/);
+  });
+});
+
+describe('ios v1 wiring', () => {
+  const impl = code(read('ios/RNAdaptyImpl.swift'));
+  const objc = code(read('ios/RNAdapty.mm'));
+  const wrapper = code(read('ios/AdaptyFlowWrapperView.swift'));
+  const component = code(read('ios/AdaptyFlowComponentView.mm'));
+  const adapter = code(read('ios/AdaptyCustomElementsV1.swift'));
+
+  it('exports the protocol constant from one source, only on the new architecture', () => {
+    expect(adapter).toMatch(
+      /#if RCT_NEW_ARCH_ENABLED\s+nonisolated static let protocolVersion: Int\? = 1\s+#else\s+nonisolated static let protocolVersion: Int\? = nil\s+#endif/,
+    );
+    expect(impl).toMatch(
+      /customElementsProtocol: NSNumber\?[\s\S]*AdaptyCustomElementsV1\.protocolVersion/,
+    );
+    // TurboModule typed constants and the bridge fallback read the same value
+    expect(objc).toMatch(
+      /- \(facebook::react::ModuleConstants<JS::NativeRNAdapty::Constants>\)getConstants[\s\S]*RNAdaptyImpl\.customElementsProtocol/,
+    );
+    expect(objc).toMatch(
+      /- \(facebook::react::ModuleConstants<JS::NativeRNAdapty::Constants>\)constantsToExport/,
+    );
+  });
+
+  it('closes the runtime on module invalidation', () => {
+    expect(objc).toMatch(/- \(void\)invalidate[\s\S]*\[_impl invalidate\]/);
+    expect(impl).toMatch(
+      /@objc\(invalidate\)[\s\S]*AdaptyCustomElementsV1\.closeRuntime\(\)/,
+    );
+    expect(adapter).toContain('customElementSessions.closeRuntime()');
+  });
+
+  it('declares the slot-set event, delivered outside the pending queue', () => {
+    expect(impl).toContain('"flow_view_custom_elements_changed"');
+    expect(impl).not.toMatch(/emitPluginEvent\([^)]*CustomElementsChanged/);
+  });
+
+  it('opens the session through the plugin setup owner with the exported protocol', () => {
+    expect(wrapper).toContain('AdaptyPluginFlowSetup()');
+    expect(wrapper).toMatch(
+      /\.begin\(viewId: id, types: types, protocol: AdaptyCustomElementsV1\.protocolVersion\)/,
+    );
+    expect(wrapper).toMatch(
+      /\.loadConfiguration\(\s*withJson: json,\s*for: ticket,/,
+    );
+  });
+
+  it('releases the leases, then ends the setup on drop and re-setup', () => {
+    const teardown =
+      wrapper.match(/private func teardown\(\)[\s\S]*?\n {4}\}/)?.[0] ?? '';
+    const order = ['v1Host?.close()', 'flowSetup?.end()'].map(call =>
+      teardown.indexOf(call),
+    );
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(wrapper).toMatch(/deinit[\s\S]*\.end\(\)/);
+  });
+
+  it('routes Fabric children and transactions to the v1 host', () => {
+    expect(component).toMatch(
+      /mountChildComponentView[\s\S]*\[_wrapper mountCustomElementChild:childComponentView\]/,
+    );
+    expect(component).toMatch(
+      /unmountChildComponentView[\s\S]*\[_wrapper unmountCustomElementChild:childComponentView\]/,
+    );
+    expect(component).toMatch(
+      /mountingTransactionDidMount[\s\S]*\[_wrapper customElementsDidMount\]/,
+    );
   });
 });

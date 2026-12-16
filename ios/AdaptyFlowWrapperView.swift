@@ -1,7 +1,7 @@
 import UIKit
 import Adapty
 import AdaptyUI
-import AdaptyPlugin
+@_spi(AdaptyCustomElementsHosting) import AdaptyPlugin
 
 @objc(AdaptyFlowWrapperView)
 public final class AdaptyFlowWrapperView: UIView {
@@ -36,6 +36,9 @@ public final class AdaptyFlowWrapperView: UIView {
     private var setupScheduled = false
     private var setupTask: Task<Void, Never>?
     private var customElementHost: AdaptyCustomElementHost?
+    // Custom elements v1: the setup owner of this host (one per native view) and the leases of its session
+    private var flowSetup: AdaptyPluginFlowSetup?
+    private var v1Host: AdaptyCustomElementsV1Host?
     private var isDisposed = false
 
     private func scheduleSetup() {
@@ -64,11 +67,39 @@ public final class AdaptyFlowWrapperView: UIView {
     private func teardown() {
         setupTask?.cancel()
         setupTask = nil
+        // v1: leases first, then the session and the hosted elements of its configuration
+        v1Host?.close()
+        v1Host = nil
+        flowSetup?.end()
         if let host = customElementHost {
             AdaptyCustomElementSlots.close(host)
             customElementHost = nil
         }
         cleanupChild()
+    }
+
+    // MARK: - Custom elements v1 (Fabric children of AdaptyFlowComponentView)
+
+    /// `false` for a child that is not a v1 slot. A v1 slot is never mounted as a plain subview:
+    /// it is adopted by its lease, or left unbound (stale key, no session)
+    @objc(mountCustomElementChild:)
+    public func mountCustomElementChild(_ child: UIView) -> Bool {
+        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child) else { return false }
+        v1Host?.mount(child, marker: marker)
+        return true
+    }
+
+    /// Exact-child release; `false` for a child that is neither bound nor a v1 slot
+    @objc(unmountCustomElementChild:)
+    public func unmountCustomElementChild(_ child: UIView) -> Bool {
+        if v1Host?.unmount(child) == true { return true }
+        return AdaptyCustomElementsV1.slotMarker(of: child) != nil
+    }
+
+    /// After every mounting transaction: committed slot frames and markers
+    @objc(customElementsDidMount)
+    public func customElementsDidMount() {
+        v1Host?.didMountTransaction()
     }
 
     /// Host drop (Fabric `invalidate`): nothing of this view may register afterwards
@@ -108,9 +139,15 @@ public final class AdaptyFlowWrapperView: UIView {
             return
         }
 
+        let types = Set(customElementTypes)
+        if !types.isEmpty, AdaptyCustomElementsV1.protocolVersion != nil {
+            setupV1(id: id, json: json, types: types, generation: generation)
+            return
+        }
+
         var resolver: AdaptyRNCustomElementsResolver?
-        if !customElementTypes.isEmpty {
-            let host = AdaptyCustomElementSlots.open(viewId: id, types: Set(customElementTypes))
+        if !types.isEmpty {
+            let host = AdaptyCustomElementSlots.open(viewId: id, types: types)
             customElementHost = host
             host.updateWidth(bounds.width)
             resolver = AdaptyRNCustomElementsResolver(host: host)
@@ -125,41 +162,77 @@ public final class AdaptyFlowWrapperView: UIView {
 
                 // The host may be dropped or reconfigured while awaiting
                 guard let self, self.isCurrentSetup(generation, id) else { return }
-
-                let handler = SwiftAdaptyPluginEventHandler { event in
-                    RNAdaptyImpl.emitPluginEvent(event)
-                }
-
-                guard let parentViewController = self.findViewController() else { return }
-
-                let uiView = AdaptyFlowPlatformViewWrapper(
-                    viewId: id,
-                    eventHandler: handler,
-                    configuration: config,
-                    parentVC: parentViewController
-                )
-
-                self.addSubview(uiView)
-                uiView.translatesAutoresizingMaskIntoConstraints = false
-
-                NSLayoutConstraint.activate([
-                    uiView.leadingAnchor.constraint(equalTo: self.leadingAnchor),
-                    uiView.trailingAnchor.constraint(equalTo: self.trailingAnchor),
-                    uiView.topAnchor.constraint(equalTo: self.topAnchor),
-                    uiView.bottomAnchor.constraint(equalTo: self.bottomAnchor),
-                ])
-
-                self.child = uiView
+                self.present(config, id: id)
             } catch {
-                // The view stays empty: report the error createFlowView would fail with
                 guard let self, self.isCurrentSetup(generation, id) else { return }
-                Log.wrapper.error("[AdaptyFlowWrapperView] \(id): \(error.localizedDescription)")
-                RNAdaptyImpl.emitPluginEvent(FlowViewErrorEvent(
-                    view: FlowViewIdentity(viewId: id, flowJson: json),
-                    error: FlowViewError(error)
-                ))
+                self.reportSetupError(error, id: id, json: json)
             }
         }
+    }
+
+    /// v1 setup: the session opens synchronously (its epoch fences the previous host of the view id);
+    /// a `nil` session is the ordinary flow
+    @available(iOS 16.0, *)
+    private func setupV1(id: String, json: String, types: Set<String>, generation: Int) {
+        let setup = flowSetup ?? AdaptyPluginFlowSetup()
+        flowSetup = setup
+        let ticket = setup.begin(viewId: id, types: types, protocol: AdaptyCustomElementsV1.protocolVersion)
+        if let session = setup.session {
+            v1Host = AdaptyCustomElementsV1Host(session: session)
+        }
+
+        setupTask = Task { @MainActor [weak self] in
+            do {
+                // nil: the setup or this host is no longer current, nothing is registered
+                guard let config = try await setup.loadConfiguration(
+                    withJson: json,
+                    for: ticket,
+                    isHostCurrent: { [weak self] in self?.isCurrentSetup(generation, id) ?? false }
+                ) else { return }
+                guard let self, self.isCurrentSetup(generation, id) else { return }
+                self.present(config, id: id)
+            } catch {
+                guard let self, self.isCurrentSetup(generation, id), setup.isCurrent(ticket) else { return }
+                self.reportSetupError(error, id: id, json: json)
+            }
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private func present(_ config: AdaptyUI.FlowConfiguration, id: String) {
+        let handler = SwiftAdaptyPluginEventHandler { event in
+            RNAdaptyImpl.emitPluginEvent(event)
+        }
+
+        guard let parentViewController = findViewController() else { return }
+
+        let uiView = AdaptyFlowPlatformViewWrapper(
+            viewId: id,
+            eventHandler: handler,
+            configuration: config,
+            parentVC: parentViewController
+        )
+
+        addSubview(uiView)
+        uiView.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            uiView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            uiView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            uiView.topAnchor.constraint(equalTo: topAnchor),
+            uiView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        child = uiView
+    }
+
+    /// The view stays empty: report the error createFlowView would fail with
+    private func reportSetupError(_ error: Error, id: String, json: String) {
+        Log.wrapper.error("[AdaptyFlowWrapperView] \(id): \(error.localizedDescription)")
+        RNAdaptyImpl.emitPluginEvent(FlowViewErrorEvent(
+            view: FlowViewIdentity(viewId: id, flowJson: json),
+            error: FlowViewError(error)
+        ))
     }
 
     private func isCurrentSetup(_ generation: Int, _ id: String) -> Bool {
@@ -168,9 +241,15 @@ public final class AdaptyFlowWrapperView: UIView {
 
     deinit {
         setupTask?.cancel()
-        // Paper has no invalidate; Fabric already closed it in dispose()
-        if let host = customElementHost {
-            Task { @MainActor in AdaptyCustomElementSlots.close(host) }
+        // Paper has no invalidate; Fabric already closed it in dispose(). The setup owner has no
+        // deinit of its own: ending it here releases a session that dispose() did not reach
+        let (host, v1Host, flowSetup) = (customElementHost, self.v1Host, self.flowSetup)
+        if host != nil || v1Host != nil || flowSetup != nil {
+            Task { @MainActor in
+                if let host { AdaptyCustomElementSlots.close(host) }
+                v1Host?.close()
+                flowSetup?.end()
+            }
         }
         cleanupChild()
     }

@@ -98,7 +98,9 @@ describe.each(COMPONENTS)('$cls', (c) => {
     expect(mm.includes('#import <React/RCTMountingTransactionObserving.h>')).toBe(observes);
     expect(/- \(void\)mountingTransactionDidMount:/.test(mm)).toBe(observes);
     if (observes) {
-      expect(mm).toMatch(/mountingTransactionDidMount:[\s\S]*?\{\s*\[AdaptyCustomElementSlots didMountForViewId:_wrapper\.viewId\];\s*\}/);
+      expect(mm).toMatch(
+        /mountingTransactionDidMount:[\s\S]*?\{\s*\[_wrapper customElementsDidMount\];\s*\[AdaptyCustomElementSlots didMountForViewId:_wrapper\.viewId\];\s*\}/,
+      );
     }
   });
 

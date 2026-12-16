@@ -10,9 +10,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Mirrors the Swift class by hand; never import any *-Swift.h here (nor in RNAdapty-Bridging-Header.h): duplicate interface error.
 @interface RNAdaptyImpl : NSObject
 @property (class, nonatomic, readonly) NSArray<NSString *> *supportedEvents;
+@property (class, nonatomic, readonly, nullable) NSNumber *customElementsProtocol;
 @property (nonatomic) BOOL hasListeners;
 - (instancetype)initWithSendEvent:(void (^)(NSString *name, NSString *body))sendEvent;
 - (void)handle:(NSString *)method args:(NSString *)args completion:(void (^)(NSString *response))completion;
+- (void)invalidate;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 @end
@@ -58,6 +60,34 @@ RCT_EXPORT_MODULE(RNAdapty)
 - (NSArray<NSString *> *)supportedEvents
 {
   return RNAdaptyImpl.supportedEvents;
+}
+
+// Custom elements protocol from one source (RNAdaptyImpl.customElementsProtocol)
+#ifdef RCT_NEW_ARCH_ENABLED
+- (facebook::react::ModuleConstants<JS::NativeRNAdapty::Constants>)constantsToExport
+{
+  return [self getConstants];
+}
+
+- (facebook::react::ModuleConstants<JS::NativeRNAdapty::Constants>)getConstants
+{
+  NSNumber *protocol = RNAdaptyImpl.customElementsProtocol;
+  return facebook::react::typedConstants<JS::NativeRNAdapty::Constants>({
+      .customElementsProtocol = protocol != nil ? std::optional<double>(protocol.doubleValue) : std::nullopt,
+  });
+}
+#else
+- (NSDictionary *)constantsToExport
+{
+  return @{@"customElementsProtocol" : RNAdaptyImpl.customElementsProtocol ?: (id)kCFNull};
+}
+#endif
+
+// The JS runtime ends: its custom element sessions close (live occurrences fall back)
+- (void)invalidate
+{
+  [_impl invalidate];
+  [super invalidate];
 }
 
 - (void)startObserving
