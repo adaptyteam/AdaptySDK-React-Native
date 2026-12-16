@@ -153,6 +153,44 @@ describe('ios v1 wiring', () => {
     expect(wrapper).toMatch(/deinit[\s\S]*\.end\(\)/);
   });
 
+  it('keeps RN-to-attachment order: one main hop, synchronous decode and enqueue, no per-call Task', () => {
+    const handle =
+      impl.match(/public func handle\([\s\S]*?\n {4}\}\n/)?.[0] ?? '';
+    const from = handle.indexOf('orderedMethods');
+    const ordered = handle.slice(from, handle.lastIndexOf('Task {'));
+    expect(ordered).toMatch(/orderedMethods\.contains\(method\)/);
+    expect(ordered).toMatch(
+      /DispatchQueue\.main\.async[\s\S]*MainActor\.assumeIsolated[\s\S]*AdaptyPlugin\.executeCustomElementRequest\(method: method/,
+    );
+    expect(ordered).not.toMatch(/\bTask\b/);
+    expect(adapter).toMatch(
+      /orderedMethods[\s\S]*methodSubscribe[\s\S]*methodUnsubscribe[\s\S]*methodSend[\s\S]*methodSurrender/,
+    );
+  });
+
+  it('leaves physical removal of a slot child to the lease adapter', () => {
+    const unmount =
+      component.match(/unmountChildComponentView[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(unmount).toContain('unmountCustomElementChild:childComponentView');
+    expect(unmount).not.toContain('removeFromSuperview');
+  });
+
+  it('swallows marker-like children only for a custom element host', () => {
+    expect(wrapper).toMatch(
+      /isCustomElementHost: Bool \{\s*!customElementTypes\.isEmpty && AdaptyCustomElementsV1\.protocolVersion != nil/,
+    );
+    expect(wrapper).toMatch(
+      /mountCustomElementChild[\s\S]*guard isCustomElementHost, let marker/,
+    );
+    // Unmount answers for the children this wrapper swallowed, session or not
+    expect(wrapper).toMatch(
+      /unmountCustomElementChild[\s\S]*swallowedSlots\.contains\(child\)[\s\S]*return swallowed\b/,
+    );
+    expect(wrapper).not.toMatch(
+      /return AdaptyCustomElementsV1\.slotMarker\(of: child\) != nil/,
+    );
+  });
+
   it('routes Fabric children and transactions to the v1 host', () => {
     expect(component).toMatch(
       /mountChildComponentView[\s\S]*\[_wrapper mountCustomElementChild:childComponentView\]/,

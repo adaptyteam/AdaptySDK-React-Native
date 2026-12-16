@@ -69,11 +69,11 @@ NS_ASSUME_NONNULL_END
   [super mountChildComponentView:childComponentView index:index];
 }
 
-// Idempotent: unbinds only if the lease still holds this exact child
+// Idempotent: unbinds only if the lease still holds this exact child. The adapter is the only
+// remover: a late unmount must not pull the child out of a lease that adopted it since.
 - (void)unmountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
   if ([_wrapper unmountCustomElementChild:childComponentView]) {
-    [childComponentView removeFromSuperview];
     return;
   }
   [super unmountChildComponentView:childComponentView index:index];

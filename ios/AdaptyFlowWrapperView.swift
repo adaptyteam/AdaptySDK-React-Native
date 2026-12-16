@@ -78,11 +78,21 @@ public final class AdaptyFlowWrapperView: UIView {
 
     // MARK: - Custom elements v1 (Fabric children of AdaptyFlowComponentView)
 
-    /// `false` for a child that is not a v1 slot. A v1 slot is never mounted as a plain subview:
+    // Children this wrapper swallowed as v1 slots; unmount answers for exactly these
+    private let swallowedSlots = NSHashTable<UIView>.weakObjects()
+
+    /// A custom element host: it declares types on a protocol-capable build, session or not
+    private var isCustomElementHost: Bool {
+        !customElementTypes.isEmpty && AdaptyCustomElementsV1.protocolVersion != nil
+    }
+
+    /// `false` for a child that is not a v1 slot of this host: an ordinary flow keeps a child whose
+    /// `nativeID` merely looks like a marker. A v1 slot is never mounted as a plain subview:
     /// it is adopted by its lease, or left unbound (stale key, no session)
     @objc(mountCustomElementChild:)
     public func mountCustomElementChild(_ child: UIView) -> Bool {
-        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child) else { return false }
+        guard isCustomElementHost, let marker = AdaptyCustomElementsV1.slotMarker(of: child) else { return false }
+        swallowedSlots.add(child)
         v1Host?.mount(child, marker: marker)
         return true
     }
@@ -90,12 +100,14 @@ public final class AdaptyFlowWrapperView: UIView {
     /// Exact-child release; `false` for a child that is neither bound nor a v1 slot
     @objc(unmountCustomElementChild:)
     public func unmountCustomElementChild(_ child: UIView) -> Bool {
+        let swallowed = swallowedSlots.contains(child)
+        swallowedSlots.remove(child)
         if v1Host?.unmount(child) == true { return true }
         #if DEBUG
         AdaptyCustomElementsV1Debug.heldBindRemoved(child)
         if debugRetired.contains(where: { $0.host.unmount(child) }) { return true }
         #endif
-        return AdaptyCustomElementsV1.slotMarker(of: child) != nil
+        return swallowed
     }
 
     /// After every mounting transaction: committed slot frames and markers
