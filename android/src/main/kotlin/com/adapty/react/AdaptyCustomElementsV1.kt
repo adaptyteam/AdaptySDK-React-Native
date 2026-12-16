@@ -41,10 +41,13 @@ internal object AdaptyCustomElementsV1 {
 
     /** The JS runtime is gone: subscriptions and sessions end, live occurrences fall back */
     fun closeRuntime() {
-        UiThreadUtil.runOnUiThread {
+        val close = {
             runCatching { sessions()?.closeRuntime() }
                 .onFailure { Log.w(TELEMETRY_TAG, "closeRuntime failed", it) }
+            Unit
         }
+        // At once on main, so a module torn down on the UI thread leaves nothing for a later frame
+        if (UiThreadUtil.isOnUiThread()) close() else UiThreadUtil.runOnUiThread(close)
     }
 }
 
