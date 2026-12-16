@@ -96,7 +96,6 @@ let package = Package(
             ],
             path: "ios",
             sources: [
-                "AdaptyCustomElements.swift",
                 "AdaptyCustomElementsV1.swift",
                 "AdaptyCustomElementsV1Debug.swift",
                 "AdaptyFlowViewManager.swift",

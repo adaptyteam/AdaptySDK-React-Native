@@ -89,83 +89,10 @@ describe('Swift wrapper views ObjC contract', () => {
     for (const p of props) expect(read(swift)).toMatch(new RegExp(`@objc\\(${p}\\) public var ${p}: NSString`));
     for (const pattern of Object.values(extra)) expect(read(swift)).toMatch(pattern);
   });
-
-  it('pins the custom element slot registry on both sides', () => {
-    const selectors = [
-      'bindSlot:viewId:instanceId:attachSeq:',
-      'didMountForViewId:',
-      'unbindSlot:viewId:instanceId:',
-    ];
-    expect(declaredSelectors(read('AdaptyFlowComponentView.mm'), 'AdaptyCustomElementSlots')).toEqual(selectors);
-    const swift = read('AdaptyCustomElements.swift');
-    expect(swift).toContain('@objc(AdaptyCustomElementSlots)');
-    for (const s of selectors) expect(swift).toContain(`@objc(${s})`);
-  });
 });
 
-describe('Custom element sendMessage waits for the slot bind', () => {
-  // Pins the completion-based entry points and the pending-send queue on both platforms
-  const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', '..', ...parts), 'utf8');
-  const QUEUE = ['pendingSends', 'draining', 'flushPendingSends()', 'failPendingSends()'];
-
-  it('iOS settles each send through a completion', () => {
-    const swift = read('ios', 'AdaptyCustomElements.swift');
-    expect(swift).toMatch(
-      /static func sendMessage\(\s*viewId: String,\s*instanceId: String,\s*attachSeq: Int,\s*arguments: \[String: any Sendable\],\s*completion: @escaping \(Bool\) -> Void\s*\)/,
-    );
-    expect(swift).toContain('private let pendingSendLimit = 16');
-    expect(swift).toContain('private let pendingSendTimeout: DispatchTimeInterval = .seconds(2)');
-    expect(swift).toContain('DispatchTime.now() + pendingSendTimeout');
-    for (const name of QUEUE) expect(swift).toContain(name);
-    const impl = read('ios', 'RNAdaptyImpl.swift');
-    expect(impl).toMatch(/AdaptyCustomElementSlots\.sendMessage\([\s\S]*?arguments: arguments\s*\)\s*\{\s*sent in/);
-  });
-
-  it('Android settles each send through a completion', () => {
-    const kotlin = read('android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyCustomElements.kt');
-    expect(kotlin).toMatch(
-      /fun sendMessage\(\s*viewId: String,\s*instanceId: String,\s*attachSeq: Int,\s*message: Map<String, Any\?>,\s*completion: \(Boolean\) -> Unit,?\s*\)/,
-    );
-    expect(kotlin).toContain('private const val pendingSendLimit = 16');
-    expect(kotlin).toContain('private const val pendingSendTimeout = 2_000L');
-    expect(kotlin).toContain('SystemClock.uptimeMillis() + pendingSendTimeout');
-    for (const name of QUEUE) expect(kotlin).toContain(name);
-    const module = read('android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyReactModule.kt');
-    expect(module).toMatch(/AdaptyCustomElementSlots\.sendMessage\([\s\S]*?\)\s*\{\s*sent ->/);
-  });
-
-  // Completions run only after the lifecycle transition, so a completion that re-attaches sees a finished detach
-  const body = (source, signature) => {
-    const match = source.match(new RegExp(`\\n    ${signature} \\{([\\s\\S]*?)\\n    \\}`));
-    expect(match).not.toBeNull();
-    return match[1];
-  };
-  const order = (text, names) => names.map((name) => text.indexOf(name));
-
-  it.each([
-    ['iOS', ['ios', 'AdaptyCustomElements.swift'], 'func'],
-    ['Android', ['android', 'src', 'main', 'kotlin', 'com', 'adapty', 'react', 'AdaptyCustomElements.kt'], 'fun'],
-  ])('%s settles held sends after the lifecycle transition', (_platform, file, fn) => {
-    const source = read(...file);
-    const settle = 'failPendingSends()';
-    expect(body(source, `${fn} endAttachment\\(\\)`)).not.toContain(settle);
-    expect(body(source, `${fn} hostDidClose\\(\\)`)).not.toContain(settle);
-    const inOrder = (text, names) => {
-      const steps = order(text, names);
-      expect(steps.every((i) => i >= 0)).toBe(true);
-      expect(steps).toEqual([...steps].sort((a, b) => a - b));
-    };
-    inOrder(body(source, `${fn} detach\\(\\)`), ['endAttachment()', settle]);
-    const close = body(source, `${fn} close\\(\\)`);
-    expect(close).not.toContain('detach()');
-    inOrder(close, ['endAttachment()', 'isClosed = true', 'hostDidClose()', settle]);
-    const attach = body(source, `(?:private )?${fn} attach\\(\\)`);
-    expect(attach.trimEnd().endsWith(settle)).toBe(true);
-  });
-});
-
-describe('iOS custom element records stay out of the pending event queue', () => {
-  // JS recovers raw records through flow_view_sync after every subscription, so they are never queued
+describe('iOS raw events stay out of the pending event queue', () => {
+  // Raw (DEBUG trace) events are never queued: they are only meaningful while JS listens
   const swift = fs.readFileSync(path.join(IOS, 'RNAdaptyImpl.swift'), 'utf8');
 
   it('queues plugin events only', () => {
@@ -187,7 +114,7 @@ describe('iOS custom element records stay out of the pending event queue', () =>
     expect(fn).toContain('defer { pendingLock.unlock() }');
     expect(fn).toMatch(/if let impl = shared, impl\.listening \{/);
     expect(fn).toContain('impl.sendEvent(name, body)');
-    expect(fn).toContain('Log.customElements.verbose("[RNAdapty] Dropping custom element record (no JS listeners)")');
+    expect(fn).toContain('Log.customElements.verbose("[RNAdapty] Dropping raw event (no JS listeners)")');
     expect(fn.indexOf('pendingLock.lock()')).toBeLessThan(fn.indexOf('listening'));
   });
 });
@@ -271,7 +198,7 @@ describe('Android flow view owner matches dev', () => {
     const removeRetry = drop.indexOf('state?.attachRetry?.let(view::removeOnAttachStateChangeListener)');
     expect(removeRetry).toBeGreaterThan(drop.indexOf('states.remove(view)'));
     // the close order of the applied setup is unchanged
-    const order = ['state?.token?.close()', 'state?.stopObserving?.invoke()', 'state?.host?.let(AdaptyCustomElementSlots::close)', 'flowUiManager?.clearFlowView(view)'];
+    const order = ['state?.token?.close()', 'state?.stopObserving?.invoke()', 'flowUiManager?.clearFlowView(view)'];
     const positions = order.map(s => drop.indexOf(s));
     expect(positions.every(p => p > removeRetry)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);

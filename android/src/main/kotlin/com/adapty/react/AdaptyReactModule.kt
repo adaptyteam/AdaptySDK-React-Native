@@ -75,58 +75,10 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     override fun handle(method: String, args: ReadableMap, promise: Promise) {
-        // Legacy POC: these custom element methods answer with raw JSON, not a crossplatform
-        // response. The v1 methods go through the plugin like any other request
-        when (method) {
-            "flow_view_sync" -> {
-                flowViewSync(args.getString("args").orEmpty(), promise)
-                return
-            }
-            "custom_element_send_message" -> {
-                customElementSendMessage(args.getString("args").orEmpty(), promise)
-                return
-            }
-        }
-        // Slot conformance trace latches (debug builds only); raw JSON, as the POC methods above
+        // Slot conformance trace latches (debug builds only); raw JSON, not a crossplatform response
         if (customElementsV1DebugHooks?.handle(method, args.getString("args").orEmpty(), promise) == true) return
         crossplatformHelper.onMethodCall(args.getString("args").orEmpty(), method) { data ->
             promise.resolve(data)
-        }
-    }
-
-    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n} taken together on the UI thread,
-    // {"error": "..."} for invalid args or a failure
-    private fun flowViewSync(args: String, promise: Promise) {
-        UiThreadUtil.runOnUiThread {
-            val payload = runCatching {
-                val viewId = org.json.JSONObject(args).get("view_id") as? String
-                    ?: error("view_id is not a string")
-                AdaptyCustomElementSlots.sync(viewId)
-            }.getOrElse { failure ->
-                org.json.JSONObject().put("error", failure.message ?: failure.toString()).toString()
-            }
-            promise.resolve(payload)
-        }
-    }
-
-    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}};
-    // a send before the slot bind answers once the bind or its timeout settles it
-    private fun customElementSendMessage(args: String, promise: Promise) {
-        UiThreadUtil.runOnUiThread {
-            val json = runCatching { org.json.JSONObject(args) }.getOrNull()
-            val viewId = json?.opt("view_id") as? String
-            val instanceId = json?.opt("instance_id") as? String
-            val attachSeq = (json?.opt("attach_seq") as? Number)?.toInt()
-            val message = runCatching {
-                (json?.opt("message") as? org.json.JSONObject)?.let(AdaptyCustomElementSlots::jsonToMap)
-            }.getOrNull()
-            if (viewId == null || instanceId == null || attachSeq == null || message == null) {
-                promise.resolve("{\"success\":false}")
-            } else {
-                AdaptyCustomElementSlots.sendMessage(viewId, instanceId, attachSeq, message) { sent ->
-                    promise.resolve(if (sent) "{\"success\":true}" else "{\"success\":false}")
-                }
-            }
         }
     }
 

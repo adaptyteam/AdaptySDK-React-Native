@@ -12,4 +12,4 @@ export type {
   AdaptyCustomElementConstraints,
   AdaptyCustomElementProps,
   AdaptyCustomElements,
-} from './custom-elements';
+} from './custom-elements-types';

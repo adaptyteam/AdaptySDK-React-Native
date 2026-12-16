@@ -24,12 +24,9 @@ export const MODULE_NAME = 'RNAdapty';
 
 /**
  * Every native event id the bridge can subscribe to, from `@adapty/core`
- * (the custom elements v1 slot-set event included, raw only), plus the legacy
- * POC custom element record event (not in cross_platform.yaml).
+ * (the custom elements v1 slot-set event included, raw only).
  */
-export type NativeEventId =
-  | NativeEventIdType
-  | 'flow_view_custom_element_state';
+export type NativeEventId = NativeEventIdType;
 
 /** Ids the parsers in addEventListener decode; others arrive as null. */
 type ParsedNativeEventId =

@@ -38,7 +38,6 @@ public final class AdaptyFlowWrapperView: UIView {
 
     private var setupScheduled = false
     private var setupTask: Task<Void, Never>?
-    private var customElementHost: AdaptyCustomElementHost?
     // Custom elements v1: the setup owner of this host (one per native view) and the leases of its session
     private var flowSetup: AdaptyPluginFlowSetup?
     private var v1Host: AdaptyCustomElementsV1Host?
@@ -66,7 +65,7 @@ public final class AdaptyFlowWrapperView: UIView {
     // Below iOS 16 the error is reported once per view id
     private var reportedUnsupportedViewId: String?
 
-    /// Cancels setup and closes the custom element host of the current configuration
+    /// Cancels setup and closes the custom element session of the current configuration
     private func teardown() {
         setupTask?.cancel()
         setupTask = nil
@@ -74,10 +73,6 @@ public final class AdaptyFlowWrapperView: UIView {
         v1Host?.close()
         v1Host = nil
         flowSetup?.end()
-        if let host = customElementHost {
-            AdaptyCustomElementSlots.close(host)
-            customElementHost = nil
-        }
         cleanupChild()
     }
 
@@ -167,11 +162,6 @@ public final class AdaptyFlowWrapperView: UIView {
     }
     #endif
 
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        customElementHost?.updateWidth(bounds.width)
-    }
-
     private func setupView() {
         setupGeneration += 1
         let generation = setupGeneration
@@ -203,19 +193,11 @@ public final class AdaptyFlowWrapperView: UIView {
             return
         }
 
-        var resolver: AdaptyRNCustomElementsResolver?
-        if !types.isEmpty {
-            let host = AdaptyCustomElementSlots.open(viewId: id, types: types)
-            customElementHost = host
-            host.updateWidth(bounds.width)
-            resolver = AdaptyRNCustomElementsResolver(host: host)
-        }
-
         setupTask = Task { @MainActor [weak self] in
             do {
                 let config = try await AdaptyPlugin.getFlowViewConfiguration(
                     withJson: json,
-                    customElementsResolver: resolver
+                    customElementsResolver: nil
                 )
 
                 // The host may be dropped or reconfigured while awaiting
@@ -304,10 +286,9 @@ public final class AdaptyFlowWrapperView: UIView {
         setupTask?.cancel()
         // Paper has no invalidate; Fabric already closed it in dispose(). The setup owner has no
         // deinit of its own: ending it here releases a session that dispose() did not reach
-        let (host, v1Host, flowSetup) = (customElementHost, self.v1Host, self.flowSetup)
-        if host != nil || v1Host != nil || flowSetup != nil {
+        let (v1Host, flowSetup) = (self.v1Host, self.flowSetup)
+        if v1Host != nil || flowSetup != nil {
             Task { @MainActor in
-                if let host { AdaptyCustomElementSlots.close(host) }
                 v1Host?.close()
                 flowSetup?.end()
             }

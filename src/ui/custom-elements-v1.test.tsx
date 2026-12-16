@@ -19,7 +19,7 @@ import { Log, LogScope } from '@/logger';
 import type {
   AdaptyCustomElementProps,
   AdaptyCustomElements,
-} from './custom-elements';
+} from './custom-elements-types';
 import type {
   AdaptyFlowMessageValue,
   NativeAdaptyFlowViewProps,
@@ -91,7 +91,6 @@ import {
 } from './custom-elements-v1';
 
 const EVENT = FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID;
-const LEGACY_EVENT = 'flow_view_custom_element_state';
 const SUBSCRIBE = 'adapty_ui_subscribe_custom_elements';
 const UNSUBSCRIBE = 'adapty_ui_unsubscribe_custom_elements';
 const SEND = 'adapty_ui_send_custom_element_message';
@@ -143,8 +142,6 @@ const mockHandle = jest.fn(
         return sendResponse();
       case SURRENDER:
         return Promise.resolve(JSON.stringify({ success: { applied: true } }));
-      case 'flow_view_sync':
-        return Promise.resolve(JSON.stringify({ records: [], cursor: 0 }));
       default:
         return Promise.resolve('{}');
     }
@@ -329,7 +326,6 @@ describe('custom elements v1: protocol selection and first commit', () => {
     expect(mockHandle).not.toHaveBeenCalled();
     expect(mockGetConstants).not.toHaveBeenCalled();
     expect(listenerCount(EVENT)).toBe(0);
-    expect(listenerCount(LEGACY_EVENT)).toBe(0);
     expect(listenerCount('flow_view_did_appear')).toBe(1);
   });
 
@@ -355,8 +351,6 @@ describe('custom elements v1: protocol selection and first commit', () => {
         subscription_id: expect.any(String),
       },
     ]);
-    expect(mockLog).not.toContain('handle:flow_view_sync');
-    expect(listenerCount(LEGACY_EVENT)).toBe(0);
     expect(slotNodes()).toHaveLength(0);
   });
 
@@ -368,12 +362,17 @@ describe('custom elements v1: protocol selection and first commit', () => {
     ['no constant', () => (constants = {})],
     ['a null constant', () => (constants = { customElementsProtocol: null })],
     ['an unknown protocol', () => (constants = { customElementsProtocol: 2 })],
-  ])('protocolNullUsesLegacyPath (%s)', async (_name, setup) => {
+  ])('protocolNullIsAnOrdinaryFlow (%s)', async (_name, setup) => {
     setup();
-    await render(view());
+    await render(view({ children: <View testID="caller" /> }));
 
-    expect(mockLog).toContain('handle:flow_view_sync');
-    expect(listenerCount(LEGACY_EVENT)).toBe(1);
+    // No custom element path at all: the flow of dev, caller children forwarded
+    expect(hosts()).toHaveLength(1);
+    expect('customElementTypes' in hostProps()).toBe(false);
+    expect(
+      tree!.root.findAll(node => node.props['testID'] === 'caller'),
+    ).toHaveLength(1);
+    expect(mockLog.filter(entry => entry.startsWith('handle:'))).toEqual([]);
     expect(listenerCount(EVENT)).toBe(0);
     expect(requests(SUBSCRIBE)).toEqual([]);
   });
@@ -390,7 +389,6 @@ describe('custom elements v1: protocol selection and first commit', () => {
     );
     expect(mockGetConstants).toHaveBeenCalledTimes(1);
     expect(requests(SUBSCRIBE)).toHaveLength(2);
-    expect(mockLog).not.toContain('handle:flow_view_sync');
   });
 
   it('reads a constant exposed as a module property (legacy interop)', () => {

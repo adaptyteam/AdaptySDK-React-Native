@@ -39,18 +39,12 @@ import { $bridge } from '@/bridge';
 import { AdaptyFlowView, type AdaptyFlowViewRef } from './AdaptyFlowView';
 
 const mockRequest = $bridge.request as jest.Mock;
-const mockSyncHandle = jest.fn(async (method: string) =>
-  method === 'flow_view_sync'
-    ? JSON.stringify({ records: [], cursor: 0 })
-    : '{}',
-);
+const mockHandle = jest.fn(async () => '{}');
 
 const flowA = (): AdaptyFlow =>
   ({ id: 'a', version: 1 }) as unknown as AdaptyFlow;
 const flowB = (): AdaptyFlow =>
   ({ id: 'b', version: 1 }) as unknown as AdaptyFlow;
-
-const Noop = () => null;
 
 let tree: ReactTestRenderer | undefined;
 
@@ -78,9 +72,9 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     tree = undefined;
     mockRequest.mockReset();
     mockRequest.mockResolvedValue(true);
-    mockSyncHandle.mockClear();
+    mockHandle.mockClear();
     (TurboModuleRegistry.get as jest.Mock).mockImplementation(() => ({
-      handle: mockSyncHandle,
+      handle: mockHandle,
     }));
   });
 
@@ -135,7 +129,7 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
     expect(sentBody(0)['id']).toBe(hostViewId());
   });
 
-  it('mounts an ordinary flow at once without flow_view_sync', async () => {
+  it('mounts an ordinary flow at once without a custom element call', async () => {
     await render(
       <AdaptyFlowView
         params={{ preferredLocales: [] }}
@@ -144,38 +138,7 @@ describe('AdaptyFlowView ref: sendAppMessage', () => {
       />,
     );
     expect(hostViewId()).toMatch(/^a_.+:0$/);
-    expect(mockSyncHandle).not.toHaveBeenCalled();
-  });
-
-  it('native error while the barrier is pending', async () => {
-    let resolveSync!: () => void;
-    mockSyncHandle.mockImplementationOnce(
-      () =>
-        new Promise<string>(resolve => {
-          resolveSync = () =>
-            resolve(JSON.stringify({ records: [], cursor: 0 }));
-        }),
-    );
-    const ref = createRef<AdaptyFlowViewRef>();
-    await render(
-      <AdaptyFlowView
-        params={{ preferredLocales: [] }}
-        ref={ref}
-        flow={flowA()}
-        customElements={{ a: Noop }}
-      />,
-    );
-    // Barrier pending: only the placeholder is mounted
-    expect(tree!.root.findAllByType('AdaptyFlowView' as never)).toHaveLength(0);
-
-    const nativeError = new Error('viewNotFound');
-    mockRequest.mockRejectedValueOnce(nativeError);
-    await expect(ref.current!.sendAppMessage({ a: 1 })).rejects.toBe(
-      nativeError,
-    );
-
-    await act(async () => resolveSync());
-    expect(sentBody(0)['id']).toBe(hostViewId());
+    expect(mockHandle).not.toHaveBeenCalled();
   });
 
   it('keeps the handle identity across re-renders', async () => {

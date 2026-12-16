@@ -2,7 +2,7 @@ import React from 'react';
 import { TurboModuleRegistry, View } from 'react-native';
 import renderer, { act, ReactTestRenderer } from 'react-test-renderer';
 import type { AdaptyFlow } from '@/types';
-import type { AdaptyCustomElements } from './custom-elements';
+import type { AdaptyCustomElements } from './custom-elements-types';
 import type { NativeAdaptyFlowViewProps } from './types';
 
 jest.mock('@/coders/factory', () => ({
@@ -24,7 +24,11 @@ jest.mock('./native-components', () => ({
 }));
 
 jest.mock('@/bridge', () => ({
-  $bridge: { addRawEventListener: () => ({ remove: () => undefined }) },
+  $bridge: {
+    addEventListener: () => ({ remove: () => undefined }),
+    addRawEventListener: () => ({ remove: () => undefined }),
+    request: jest.fn(async () => true),
+  },
 }));
 
 jest.mock('./use-flow-event-subscription', () => ({
@@ -32,14 +36,10 @@ jest.mock('./use-flow-event-subscription', () => ({
 }));
 
 import { AdaptyFlowView } from './AdaptyFlowView';
+import { resetCustomElementsProtocol } from './custom-elements-v1';
 
-// Explicit flow_view_sync response; the fallback path is covered in
-// custom-elements.test.tsx
-const mockSyncHandle = jest.fn(async (method: string) =>
-  method === 'flow_view_sync'
-    ? JSON.stringify({ records: [], cursor: 0 })
-    : '{}',
-);
+// The native module exports protocol 1: custom element flows take the v1 path
+const mockHandle = jest.fn(async () => '{}');
 
 const flowA = (): AdaptyFlow =>
   ({ id: 'a', version: 1 }) as unknown as AdaptyFlow;
@@ -50,7 +50,6 @@ const Element = () => <View />;
 
 let tree: ReactTestRenderer;
 
-// A host with RN custom elements mounts after the flow_view_sync barrier
 const render = async (element: React.ReactElement) => {
   await act(async () => {
     if (tree) tree.update(element);
@@ -65,10 +64,12 @@ const hostProps = (instance = host()) =>
 describe('AdaptyFlowView custom elements and configuration identity', () => {
   beforeEach(() => {
     tree = undefined as unknown as ReactTestRenderer;
-    mockSyncHandle.mockClear();
+    mockHandle.mockClear();
     (TurboModuleRegistry.get as jest.Mock).mockImplementation(() => ({
-      handle: mockSyncHandle,
+      handle: mockHandle,
+      getConstants: () => ({ customElementsProtocol: 1 }),
     }));
+    resetCustomElementsProtocol();
   });
 
   afterEach(async () => {
@@ -85,9 +86,14 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
     );
     const first = hostProps().customElementTypes;
     expect(first).toEqual(['a', 'b']);
-    expect(mockSyncHandle).toHaveBeenCalledWith('flow_view_sync', {
-      args: JSON.stringify({ view_id: hostProps().viewId }),
-    });
+    expect(mockHandle).toHaveBeenCalledWith(
+      'adapty_ui_subscribe_custom_elements',
+      {
+        args: expect.stringContaining(
+          JSON.stringify({ view_id: hostProps().viewId }).slice(1, -1),
+        ),
+      },
+    );
 
     await render(
       <AdaptyFlowView
@@ -111,7 +117,7 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
       />,
     );
     expect('customElementTypes' in host().props).toBe(false);
-    expect(mockSyncHandle).not.toHaveBeenCalled();
+    expect(mockHandle).not.toHaveBeenCalled();
   });
 
   it('keeps the types out of flowJson', async () => {

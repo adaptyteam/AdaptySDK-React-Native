@@ -82,7 +82,6 @@ public final class RNAdaptyImpl: NSObject {
             "onboarding_on_state_updated_action",
             "on_installation_details_success",
             "on_installation_details_fail",
-            "flow_view_custom_element_state",
             // Custom elements v1: emitted through AdaptyPlugin.sharedEventHandler, never queued
             "flow_view_custom_elements_changed",
         ]
@@ -179,8 +178,7 @@ public final class RNAdaptyImpl: NSObject {
         Log.wrapper.verbose("[RNAdapty] Queueing event (\(reason)): \(event.id)")
     }
 
-    // POC: custom element records bypass AdaptyPlugin and the pending queue;
-    // JS recovers them through flow_view_sync after it subscribes
+    // Raw events bypass AdaptyPlugin and the pending queue (the DEBUG trace uses it)
     static func emitRawEvent(_ name: String, _ body: String) {
         pendingLock.lock()
         defer { pendingLock.unlock() }
@@ -188,7 +186,7 @@ public final class RNAdaptyImpl: NSObject {
         if let impl = shared, impl.listening {
             impl.sendEvent(name, body)
         } else {
-            Log.customElements.verbose("[RNAdapty] Dropping custom element record (no JS listeners)")
+            Log.customElements.verbose("[RNAdapty] Dropping raw event (no JS listeners)")
         }
     }
 
@@ -228,18 +226,8 @@ public final class RNAdaptyImpl: NSObject {
         args: String,
         completion: @escaping (String) -> Void
     ) {
-        // POC: custom element methods answer with raw JSON, not an AdaptyPlugin response.
-        // `handle` runs on the module method queue after earlier `addListener` calls (flow_view_sync barrier)
-        if method == "flow_view_sync" {
-            Task { @MainActor in completion(Self.flowViewSync(args)) }
-            return
-        }
-        if method == "custom_element_send_message" {
-            Task { @MainActor in Self.customElementSendMessage(args, completion: completion) }
-            return
-        }
         #if DEBUG
-        // Slot conformance trace latches; raw JSON, as the POC methods above
+        // Slot conformance trace latches; raw JSON, 
         if method == AdaptyCustomElementsV1Debug.method {
             Task { @MainActor in completion(AdaptyCustomElementsV1Debug.handle(args)) }
             return
@@ -251,55 +239,6 @@ public final class RNAdaptyImpl: NSObject {
                 withJson: args
             )
             completion(response.asAdaptyJsonString)
-        }
-    }
-
-    private static func jsonObject(_ args: String) -> [String: Any]? {
-        guard let data = args.data(using: .utf8) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    }
-
-    // POC: args are {"view_id"}; returns {"records": [...], "cursor": n}, {"error": "..."} for invalid args
-    @MainActor
-    private static func flowViewSync(_ args: String) -> String {
-        guard let viewId = jsonObject(args)?["view_id"] as? String else {
-            return AdaptyCustomElementInstance.json(["error": "flow_view_sync: invalid args"])
-        }
-        return AdaptyCustomElementSlots.sync(viewId: viewId)
-    }
-
-    // POC: args are {"view_id", "instance_id", "attach_seq", "message": {...}};
-    // a send before the slot bind answers once the bind or its timeout settles it
-    @MainActor
-    private static func customElementSendMessage(_ args: String, completion: @escaping (String) -> Void) {
-        guard let object = jsonObject(args),
-              let viewId = object["view_id"] as? String,
-              let instanceId = object["instance_id"] as? String,
-              let attachSeq = (object["attach_seq"] as? NSNumber)?.intValue,
-              let message = object["message"] as? [String: Any]
-        else {
-            completion(#"{"success":false}"#)
-            return
-        }
-        let arguments = message.mapValues { sendableJSON($0) }
-        AdaptyCustomElementSlots.sendMessage(
-            viewId: viewId,
-            instanceId: instanceId,
-            attachSeq: attachSeq,
-            arguments: arguments
-        ) { sent in
-            completion(sent ? #"{"success":true}"# : #"{"success":false}"#)
-        }
-    }
-
-    private static func sendableJSON(_ value: Any) -> any Sendable {
-        switch value {
-        case let value as String: return value
-        case let value as NSNumber:
-            return CFGetTypeID(value) == CFBooleanGetTypeID() ? value.boolValue : value.doubleValue
-        case let value as [Any]: return value.map { sendableJSON($0) }
-        case let value as [String: Any]: return value.mapValues { sendableJSON($0) }
-        default: return NSNull()
         }
     }
 }

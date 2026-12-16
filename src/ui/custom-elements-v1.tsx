@@ -34,13 +34,13 @@ import { customElementSlotMarker } from './native-components';
 import type {
   AdaptyCustomElementProps,
   AdaptyCustomElements,
-} from './custom-elements';
+} from './custom-elements-types';
 import type { AdaptyFlowMessage } from './types';
 
 // Custom elements wire v1 (experimental): native owns the slots, RN renders
 // the full slot set of one embedded view.
 
-/** Wire protocol of RN custom elements; `null` selects the legacy POC path. @internal */
+/** Wire protocol of RN custom elements; `null` (Paper, mock, old binary) is an ordinary flow. @internal */
 export type CustomElementsProtocol = 1 | null;
 
 const SUBSCRIBE = 'adapty_ui_subscribe_custom_elements';

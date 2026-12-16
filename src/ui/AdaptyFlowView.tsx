@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { View, ViewProps, type ViewStyle } from 'react-native';
+import { ViewProps, type ViewStyle } from 'react-native';
 import { getFlowCustomLocalizationResolver } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
 import { coderFactory } from '@/coders/factory';
@@ -20,11 +20,7 @@ import { useFlowEventSubscription } from './use-flow-event-subscription';
 import { DEFAULT_PARAMS } from './flow-view-controller';
 import { AdaptyFlowViewMock } from './AdaptyFlowView.mock';
 import { AdaptyFlowViewHost } from './native-components';
-import {
-  AdaptyCustomElements,
-  CustomElementSlots,
-  useFlowViewSession,
-} from './custom-elements';
+import type { AdaptyCustomElements } from './custom-elements-types';
 import {
   CustomElementSlotsV1,
   customElementsProtocol,
@@ -270,19 +266,12 @@ const AdaptyFlowViewComponent = (
     [],
   );
 
-  // RN custom elements: wire v1 when native exports protocol 1 (read once per
-  // runtime), otherwise the legacy POC path. Never both for one presentation;
-  // an ordinary flow reads nothing and starts neither
+  // RN custom elements need wire v1 (read once per runtime). Without it
+  // (Paper, mock, old binary) the flow is ordinary: no types, no session
   const v1 = customElementTypes !== undefined && customElementsProtocol() === 1;
   const slotSet = useSlotSubscription(viewId, v1);
-  // Legacy event barrier: a passive effect, so it follows the layout-phase
-  // subscription of useFlowEventSubscription
-  const elements = useFlowViewSession(
-    viewId,
-    customElementTypes !== undefined && !v1,
-  );
 
-  if (customElementTypes === undefined) {
+  if (!v1) {
     // Ordinary flow, as on dev: caller children are forwarded through rest
     return (
       <NativeAdaptyFlowView
@@ -298,33 +287,7 @@ const AdaptyFlowViewComponent = (
   // other children, so caller children are not rendered here
   const { children: _children, ...hostProps } = rest;
 
-  if (v1) {
-    // Host in the first commit: slots follow the native snapshots
-    return (
-      <NativeAdaptyFlowView
-        {...hostProps}
-        key={viewId}
-        viewId={viewId}
-        flowJson={flowJson}
-        customElementTypes={customElementTypes}
-        style={[rest.style, ORIGIN_BOUNDARY]}
-      >
-        {slotSet && customElements ? (
-          <CustomElementSlotsV1
-            viewId={viewId}
-            set={slotSet}
-            components={customElements}
-          />
-        ) : null}
-      </NativeAdaptyFlowView>
-    );
-  }
-
-  if (elements === null) {
-    // Keeps the layout until the host of this configuration may mount
-    return <View {...hostProps} />;
-  }
-
+  // Host in the first commit: slots follow the native snapshots
   return (
     <NativeAdaptyFlowView
       {...hostProps}
@@ -334,10 +297,10 @@ const AdaptyFlowViewComponent = (
       customElementTypes={customElementTypes}
       style={[rest.style, ORIGIN_BOUNDARY]}
     >
-      {customElements ? (
-        <CustomElementSlots
+      {slotSet && customElements ? (
+        <CustomElementSlotsV1
           viewId={viewId}
-          elements={elements}
+          set={slotSet}
           components={customElements}
         />
       ) : null}

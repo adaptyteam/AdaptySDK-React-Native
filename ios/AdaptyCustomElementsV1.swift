@@ -23,7 +23,7 @@ private func telemetryJSON(_ object: [String: Any]) -> String {
 
 @MainActor
 enum AdaptyCustomElementsV1 {
-    /// Exported as the `customElementsProtocol` constant; `nil` selects the legacy POC path (D5)
+    /// Exported as the `customElementsProtocol` constant; `nil` is an ordinary flow (no custom elements)
     #if RCT_NEW_ARCH_ENABLED
     nonisolated static let protocolVersion: Int? = 1
     #else
@@ -48,7 +48,7 @@ enum AdaptyCustomElementsV1 {
         }
     }
 
-    /// nativeID "<epoch>:<handle>:<token>"; nil for any other child (legacy slots included)
+    /// nativeID "<epoch>:<handle>:<token>"; nil for any other child
     static func slotMarker(of view: UIView) -> SlotMarker? {
         guard view.responds(to: NSSelectorFromString("nativeId")),
               let nativeId = view.value(forKey: "nativeId") as? String
