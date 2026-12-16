@@ -1270,6 +1270,106 @@ describe('custom elements v1: sendMessage', () => {
   });
 });
 
+describe('custom elements v1: renderer failure', () => {
+  let consoleError: jest.SpyInstance;
+  let throwing: boolean;
+  let boomRenders: number;
+  const Boom: React.FC<AdaptyCustomElementProps> = () => {
+    boomRenders += 1;
+    if (throwing) throw new Error('boom');
+    return <View testID="boom" />;
+  };
+  const stars = (overrides: Partial<SlotRecordV1> = {}) =>
+    slot({
+      handle: 'h2',
+      custom_type: 'star_rating',
+      custom_id: 'stars',
+      ...overrides,
+    });
+  const failing = () =>
+    view({ customElements: { review_card: Boom, star_rating: Card } });
+
+  beforeEach(() => {
+    throwing = true;
+    boomRenders = 0;
+    // React reports the caught error
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => consoleError.mockRestore());
+
+  it('throwingComponentSurrenders', async () => {
+    await mountWith(id => slotSet(1, 1, [slot(), stars()], id), failing());
+
+    expect(requests(SURRENDER)).toEqual([
+      {
+        method: SURRENDER,
+        view_id: hostViewId(),
+        epoch: 1,
+        handle: 'h1',
+        reason: 'renderer_failed',
+      },
+    ]);
+    // Only the failed slot loses its content; the other element stays mounted
+    expect(tree!.root.findAll(n => n.props['testID'] === 'boom')).toHaveLength(
+      0,
+    );
+    expect(mounts).toBe(1);
+    expect(lastProps().id).toBe('stars');
+
+    // A later delivery neither retries the component nor surrenders again
+    throwing = false;
+    const renders = boomRenders;
+    await emitSet(
+      slotSet(1, 2, [
+        slot({ content_version: 2, offer: offer({ token: 8 }) }),
+        stars({ content_version: 2 }),
+      ]),
+    );
+    expect(boomRenders).toBe(renders);
+    expect(requests(SURRENDER)).toHaveLength(1);
+    expect(mounts).toBe(1);
+    expect(unmounts).toBe(0);
+  });
+
+  it('surrenders once under StrictMode', async () => {
+    await render(<React.StrictMode>{failing()}</React.StrictMode>);
+    await reply(subscribes.length - 1, slotSet(1, 1, [slot(), stars()]));
+
+    expect(requests(SURRENDER)).toEqual([
+      expect.objectContaining({ handle: 'h1', reason: 'renderer_failed' }),
+    ]);
+  });
+
+  it('a throwing effect surrenders too', async () => {
+    const EffectBoom: React.FC<AdaptyCustomElementProps> = () => {
+      useEffect(() => {
+        throw new Error('effect boom');
+      }, []);
+      return <View />;
+    };
+    await mountWith(
+      id => fixtureSet('event-first-offer', id),
+      view({ customElements: { review_card: EffectBoom } }),
+    );
+    expect(requests(SURRENDER)).toEqual([
+      expect.objectContaining({ epoch: 1, handle: 'h1' }),
+    ]);
+  });
+
+  it('a slot of a new epoch with the same handle renders again', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id), failing());
+    expect(requests(SURRENDER)).toHaveLength(1);
+
+    throwing = false;
+    await emitSet(slotSet(2, 1, [slot()]));
+    expect(tree!.root.findAll(n => n.props['testID'] === 'boom')).toHaveLength(
+      1,
+    );
+    expect(requests(SURRENDER)).toHaveLength(1);
+  });
+});
+
 describe('custom elements v1: sendMessage and the slot lifetime (Rev 8 §1)', () => {
   let results: Promise<boolean>[];
   const settled = () => Promise.all(results);

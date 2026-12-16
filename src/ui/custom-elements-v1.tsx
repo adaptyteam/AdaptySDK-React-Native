@@ -560,6 +560,30 @@ const parsePayload = (raw: string | null): unknown => {
   }
 };
 
+/**
+ * Contains a throwing element to its slot: the content is dropped for the
+ * rest of the mount and `onError` reports it (native then surrenders the
+ * occurrence to its fallback).
+ */
+class SlotErrorBoundary extends React.Component<
+  { onError: (error: unknown) => void; children: React.ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.onError(error);
+  }
+
+  override render(): React.ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 type SlotProps = {
   viewId: string;
   epoch: number;
@@ -599,6 +623,22 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
     [viewId, epoch, handle],
   );
 
+  // Surrender is final for the occurrence: once per slot mount, StrictMode included
+  const surrendered = useRef(false);
+  const onRendererError = useCallback(
+    (error: unknown) => {
+      Log.warn(
+        'CustomElementSlotV1',
+        () => 'Custom element threw: surrendered to the native fallback',
+        () => ({ viewId, epoch, handle, customType, error }),
+      );
+      if (surrendered.current) return;
+      surrendered.current = true;
+      surrender(viewId, epoch, handle, 'renderer_failed');
+    },
+    [viewId, epoch, handle, customType],
+  );
+
   if (!offer) return null;
 
   // Hugs its content: no width or height, only the offered cap
@@ -617,17 +657,19 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
       style={style}
     >
       {Component ? (
-        <Component
-          constraints={constraints}
-          id={customId}
-          type={customType}
-          payload={payload}
-          rawPayload={rawPayload}
-          strings={context.strings}
-          bindings={context.bindings}
-          assets={context.assets}
-          sendMessage={sendMessage}
-        />
+        <SlotErrorBoundary onError={onRendererError}>
+          <Component
+            constraints={constraints}
+            id={customId}
+            type={customType}
+            payload={payload}
+            rawPayload={rawPayload}
+            strings={context.strings}
+            bindings={context.bindings}
+            assets={context.assets}
+            sendMessage={sendMessage}
+          />
+        </SlotErrorBoundary>
       ) : null}
     </View>
   );
