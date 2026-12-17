@@ -129,10 +129,10 @@ def kotlin_version = getExtOrDefault('kotlinVersion')
 
 dependencies {
     // POC: local custom elements build (AdaptySDK-Android feat/custom-elements-poc on 4.8.0) from mavenLocal
-    api platform('io.adapty:adapty-bom:4.8.0-ce.6')
+    api platform('io.adapty:adapty-bom:4.8.0-ce.7')
     implementation 'io.adapty:android-sdk'
-    implementation('io.adapty:android-ui') { version { strictly '4.8.0-ce.6' } }
-    implementation('io.adapty.internal:crossplatform') { version { strictly '4.8.0-ce.6' } }
+    implementation('io.adapty:android-ui') { version { strictly '4.8.0-ce.7' } }
+    implementation('io.adapty.internal:crossplatform') { version { strictly '4.8.0-ce.7' } }
 
     // Compatible with older and newer RN
     //noinspection GradleDynamicVersion
