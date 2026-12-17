@@ -34,6 +34,9 @@ export const EVENT_DID_LOAD_LATEST_PROFILE: components['events']['Event.DidLoadL
       },
       subscriptions: {},
       non_subscriptions: {},
+      virtual_currencies: {
+        coins: { available: 75 },
+      },
     },
   };
 

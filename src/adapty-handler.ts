@@ -1511,6 +1511,14 @@ export class Adapty {
     return result;
   }
 
+  /**
+   * Sets the user's consent to share their data with Apple for Refund Saver.
+   *
+   * @platform ios
+   * @remarks
+   * Stored on the server at least 15 minutes after the call. On Android resolves without calling native.
+   * @see {@link https://adapty.io/docs/refund-saver#obtain-user-consent | [DOC] Refund Saver: user consent}
+   */
   public async updateCollectingRefundDataConsent(
     consent: boolean,
   ): Promise<void> {
@@ -1537,6 +1545,14 @@ export class Adapty {
     return result;
   }
 
+  /**
+   * Sets the refund preference Adapty sends to Apple for this user in Refund Saver.
+   *
+   * @platform ios
+   * @remarks
+   * Stored on the server at least 15 minutes after the call. On Android resolves without calling native.
+   * @see {@link https://adapty.io/docs/refund-saver#set-refund-behavior-for-a-specific-user-in-the-dashboard | [DOC] Refund Saver: refund behavior}
+   */
   public async updateRefundPreference(
     refundPreference: RefundPreference,
   ): Promise<void> {
@@ -1557,6 +1573,55 @@ export class Adapty {
     const body = JSON.stringify(data);
 
     const result = await this.handle<void>(methodKey, body, 'Void', ctx, log);
+
+    return result;
+  }
+
+  /**
+   * Fetches the current user's Refund Saver settings as they are stored on the Adapty server.
+   *
+   * @platform ios
+   * @remarks
+   * Values sent with `updateCollectingRefundDataConsent()` and `updateRefundPreference()`
+   * are stored on the server at least 15 minutes after they are sent, so recent updates
+   * are not reflected yet.
+   *
+   * Refund Saver is App Store only: on Android this resolves `null` without calling native.
+   *
+   * @returns {Promise<Model.AdaptyRefundSaverSettings | null>} A promise that resolves with the server settings, or `null` on Android.
+   * @throws {@link AdaptyError} If an error occurs on iOS.
+   *
+   * @example
+   * ```ts
+   * const settings = await adapty.getServerRefundSaverSettings();
+   * if (settings) {
+   *   const consent =
+   *     settings.collectingRefundDataConsent ??
+   *     settings.appDefaultCollectingRefundDataConsent;
+   * }
+   * ```
+   */
+  public async getServerRefundSaverSettings(): Promise<Model.AdaptyRefundSaverSettings | null> {
+    if (Platform.OS === 'android') {
+      return null;
+    }
+
+    const ctx = new LogContext();
+    const log = ctx.call({ methodName: 'getServerRefundSaverSettings' });
+    log.start(() => ({}));
+
+    const methodKey = 'get_server_refund_saver_settings';
+    const body = JSON.stringify({
+      method: methodKey,
+    } satisfies Req['GetServerRefundSaverSettings.Request']);
+
+    const result = await this.handle<Model.AdaptyRefundSaverSettings>(
+      methodKey,
+      body,
+      'AdaptyRefundSaverSettings',
+      ctx,
+      log,
+    );
 
     return result;
   }

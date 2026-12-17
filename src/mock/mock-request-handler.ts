@@ -209,6 +209,13 @@ export class MockRequestHandler<Method extends string, Params extends string> {
           result = []; // the mock never queues store messages
           break;
 
+        case 'get_server_refund_saver_settings':
+          result = {
+            appDefaultCollectingRefundDataConsent: false,
+            refundPreference: 'no_preference',
+          }; // the mock server never stores refund settings
+          break;
+
         case 'create_web_paywall_url':
           result = 'https://mock-web-paywall-url.adapty.io';
           break;

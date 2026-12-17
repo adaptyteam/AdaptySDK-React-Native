@@ -60,6 +60,7 @@ interface ResponseRegistry {
   update_collecting_refund_data_consent?: components['requests']['UpdateCollectingRefundDataConsent.Response'];
   update_refund_preference?: components['requests']['UpdateRefundPreference.Response'];
   get_pending_store_message_types?: components['requests']['GetPendingStoreMessageTypes.Response'];
+  get_server_refund_saver_settings?: components['requests']['GetServerRefundSaverSettings.Response'];
   show_store_messages?: components['requests']['ShowStoreMessage.Response'];
   report_transaction?: components['requests']['ReportTransaction.Response'];
   update_external_attribution_data?: components['requests']['UpdateExternalAttributionData.Response'];

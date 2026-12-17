@@ -23,8 +23,11 @@ import { FlowViewController } from './flow-view-controller';
  * view.present({ iosPresentationStyle: 'page_sheet' }); // or 'full_screen'
  * ```
  *
- * @throws {AdaptyError} — `encodingFailed` for invalid `preferredLocales` or
- * `localizationStrategy` (untyped JS input); if flow is not found,
+ * @throws {AdaptyError} — `encodingFailed` before any native call for invalid
+ * `preferredLocales`, `localizationStrategy` or a `startPayload` that is not an
+ * object, such as `null` or an array (untyped JS input). `startPayload` must be
+ * a JSON-serializable plain object without cycles; this is not checked. Also
+ * thrown if flow is not found,
  * does not have a no-code view configured
  * or if there is an error while creating a view.
  */

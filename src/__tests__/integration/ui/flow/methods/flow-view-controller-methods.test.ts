@@ -12,6 +12,7 @@ import {
   ACTIVATE_RESPONSE_SUCCESS,
   GET_FLOW_RESPONSE,
   ADAPTY_UI_CREATE_FLOW_VIEW_RESPONSE,
+  ADAPTY_UI_CREATE_FLOW_VIEW_REQUEST_WITH_START_PAYLOAD,
   ADAPTY_UI_PRESENT_FLOW_VIEW_RESPONSE,
   ADAPTY_UI_DISMISS_FLOW_VIEW_RESPONSE,
   ADAPTY_UI_DESTROY_FLOW_VIEW_RESPONSE,
@@ -160,6 +161,34 @@ describe('FlowViewController Methods (Bridge Integration)', () => {
 
         expect(request().preload_products).toBe(true);
         expect(request().enable_safe_area_paddings).toBe(true);
+      });
+    });
+
+    describe('startPayload', () => {
+      it('should encode startPayload as start_payload', async () => {
+        await createFlowView(flow, {
+          preferredLocales: [],
+          startPayload: { userName: 'Ann' },
+        });
+
+        const request = extractNativeRequest<
+          components['requests']['AdaptyUICreateFlowView.Request']
+        >({ nativeModule: nativeMock });
+
+        expect(request.start_payload).toStrictEqual(
+          ADAPTY_UI_CREATE_FLOW_VIEW_REQUEST_WITH_START_PAYLOAD.start_payload,
+        );
+      });
+
+      it('should reject an invalid startPayload before any native call', async () => {
+        await expect(
+          createFlowView(flow, {
+            preferredLocales: [],
+            startPayload: null as never,
+          }),
+        ).rejects.toMatchObject({ codeName: 'encodingFailed' });
+
+        expect(nativeMock.handler).not.toHaveBeenCalled();
       });
     });
 

@@ -42,4 +42,6 @@ export type {
   AdaptyInstallationStatus,
   AdaptyInstallationDetails,
   AdaptyStoreMessageType,
+  AdaptyRefundSaverSettings,
+  AdaptyVirtualCurrencyBalance,
 } from '@adapty/core';
