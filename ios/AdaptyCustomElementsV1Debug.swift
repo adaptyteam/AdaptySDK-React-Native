@@ -7,9 +7,9 @@ import AdaptyPlugin
 // Debug builds only: latches of the slot conformance trace (design input §4) and the trace stream to JS.
 // Driven by RNAdapty.handle("adapty_debug_custom_elements", {"command": ...}). Main thread only.
 //
-// Commands (`view_id` limits a latch to one view; absent matches every view):
+// Commands (`view_id` limits a latch to one view, `epoch` a bind latch to one epoch; absent matches all):
 // - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
-// - hold_binds {view_id?} / release_binds: queue Fabric child binds, then replay them in order. A child
+// - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
 //   Fabric removes while held stays queued: its release probes native with the old key (expected `rejected`)
 // - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
 // - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
@@ -26,8 +26,11 @@ enum AdaptyCustomElementsV1Debug {
     private struct Latch {
         var viewId: String?
         var count: Int
+        var epoch: Int64?
 
-        func matches(_ id: String) -> Bool { viewId == nil || viewId == id }
+        func matches(_ id: String, epoch bindEpoch: Int64? = nil) -> Bool {
+            (viewId == nil || viewId == id) && (epoch == nil || epoch == bindEpoch)
+        }
     }
 
     // The session is kept strongly: a late release probes it even after its host is gone
@@ -77,7 +80,7 @@ enum AdaptyCustomElementsV1Debug {
         marker: AdaptyCustomElementsV1.SlotMarker
     ) -> Bool {
         let viewId = host.session.viewId
-        guard bindHold?.matches(viewId) == true else { return false }
+        guard bindHold?.matches(viewId, epoch: marker.key.epoch) == true else { return false }
         heldBinds.append(HeldBind(host: host, child: child, marker: marker))
         event("v1_debug_bind_held", viewId: viewId, key: marker.key, ["token": marker.token, "child": child.tag])
         return true
@@ -133,7 +136,7 @@ enum AdaptyCustomElementsV1Debug {
         case "trace":
             isTracing = (object["enabled"] as? Bool) ?? true
         case "hold_binds":
-            bindHold = Latch(viewId: viewId, count: 0)
+            bindHold = Latch(viewId: viewId, count: 0, epoch: (object["epoch"] as? NSNumber)?.int64Value)
         case "release_binds":
             bindHold = nil
             result["released"] = releaseBinds()
@@ -240,7 +243,7 @@ enum AdaptyCustomElementsV1Debug {
 
     private static func latchState(_ latch: Latch?) -> Any {
         guard let latch else { return NSNull() }
-        let value: [String: Any] = ["view_id": orNull(latch.viewId), "count": latch.count]
+        let value: [String: Any] = ["view_id": orNull(latch.viewId), "count": latch.count, "epoch": orNull(latch.epoch)]
         return value
     }
 

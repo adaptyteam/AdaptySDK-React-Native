@@ -26,7 +26,7 @@ import java.util.WeakHashMap
  *
  * Commands (`view_id` limits a latch to one view; absent matches every view):
  * - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
- * - hold_binds {view_id?} / release_binds: queue Fabric child binds, then replay them in order. A child
+ * - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
  *   Fabric removes while held stays queued: its release probes native with the old key (expected `rejected`)
  * - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
  * - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
@@ -40,9 +40,9 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
     private const val CHANGED_EVENT = "flow_view_custom_elements_changed"
     private const val TAG = "AdaptyCustomElements"
 
-    private class Latch(val viewId: String?, var count: Int) {
-        fun matches(id: String) = viewId == null || viewId == id
-        fun json(): JSONObject = JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("count", count)
+    private class Latch(val viewId: String?, var count: Int, val epoch: Long? = null) {
+        fun matches(id: String, bindEpoch: Long? = null) = (viewId == null || viewId == id) && (epoch == null || epoch == bindEpoch)
+        fun json(): JSONObject = JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("count", count).put("epoch", epoch ?: JSONObject.NULL)
     }
 
     // The session is kept strongly: a late release probes it even after its host is gone
@@ -87,7 +87,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
 
     override fun holdsBind(host: CustomElementsV1Host, child: View, marker: SlotMarkerV1): Boolean {
         val viewId = host.session.viewId
-        if (bindHold?.matches(viewId) != true) return false
+        if (bindHold?.matches(viewId, marker.key.epoch) != true) return false
         heldBinds += HeldBind(host, host.session, child, marker)
         send("v1_debug_bind_held", fields(viewId, marker.key).put("token", marker.token).put("child", child.id))
         return true
@@ -158,7 +158,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         val result = JSONObject()
         when (val command = json.optString("command")) {
             "trace" -> isTracing = json.optBoolean("enabled", true)
-            "hold_binds" -> bindHold = Latch(viewId, 0)
+            "hold_binds" -> bindHold = Latch(viewId, 0, if (json.has("epoch") && !json.isNull("epoch")) json.optLong("epoch") else null)
             "release_binds" -> {
                 bindHold = null
                 result.put("released", releaseBinds())
