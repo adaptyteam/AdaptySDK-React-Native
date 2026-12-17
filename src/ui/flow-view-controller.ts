@@ -352,10 +352,6 @@ export class FlowViewController {
    * The script receives it as the `applicationMsg` SDK event; the generated message id
    * becomes the event id.
    *
-   * Send messages after {@link FlowViewController.present} (e.g. from `onAppeared`):
-   * on Android a message sent before the flow runtime starts is dropped, on iOS the
-   * script runs from view creation.
-   *
    * Resolving means the native layer accepted the message, not that the script handled it.
    *
    * @param payload - JSON-serializable message content
