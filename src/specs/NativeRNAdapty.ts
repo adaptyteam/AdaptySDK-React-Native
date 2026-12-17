@@ -9,7 +9,7 @@ export interface Spec extends TurboModule {
   addListener(eventName: string): void;
   removeListeners(count: number): void;
   // customElementsProtocol: custom elements wire protocol (1) on the new
-  // architecture, null otherwise (legacy POC path)
+  // architecture, null otherwise (ordinary flow)
   getConstants(): { customElementsProtocol?: number | null };
 }
 

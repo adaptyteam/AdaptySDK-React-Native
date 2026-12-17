@@ -39,11 +39,17 @@ export interface AdaptyCustomElementProps {
   payload: unknown;
   /** Raw payload string */
   rawPayload: string | null;
-  /** Localized strings under the keys of the configuration, tags substituted */
+  /** Localized strings under the keys of the configuration, tags substituted; a declared string that is unresolved is `''`, `null` only for an undeclared key */
   strings: Readonly<Record<string, string | null>>;
   /** Current values of the bindings under the keys of the configuration */
   bindings: Readonly<Record<string, unknown>>;
   assets: Readonly<Record<string, AdaptyCustomElementAsset>>;
+  /**
+   * Whether the element is enabled in the flow (`false`: it must not take
+   * input). Native also blocks touch input, focus and accessibility of a
+   * disabled slot; reflect it in the controls (`editable`, `disabled`) too.
+   */
+  enabled: boolean;
   /**
    * Width offered by the flow. The element hugs its content by default;
    * `width: constraints.maxWidth` on the root view fills the offer.

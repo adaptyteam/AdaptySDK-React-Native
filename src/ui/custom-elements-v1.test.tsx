@@ -51,9 +51,15 @@ jest.mock('./native-components', () => ({
 type Listener = (data: unknown) => void;
 const mockListeners = new Map<string, Set<Listener>>();
 const mockLog: string[] = [];
+const mockRawOptions: [string, unknown][] = [];
 
 jest.mock('@/bridge', () => {
-  const add = (event: string, cb: (data: unknown) => void) => {
+  const add = (
+    event: string,
+    cb: (data: unknown) => void,
+    options?: unknown,
+  ) => {
+    mockRawOptions.push([event, options]);
     mockLog.push(`subscribe:${event}`);
     const set = mockListeners.get(event) ?? new Set();
     mockListeners.set(event, set);
@@ -296,6 +302,7 @@ beforeEach(() => {
   unmounts = 0;
   mockListeners.clear();
   mockLog.length = 0;
+  mockRawOptions.length = 0;
   mockHandle.mockClear();
   mockGetConstants.mockClear();
   ($bridge.request as unknown as jest.Mock).mockClear();
@@ -536,7 +543,11 @@ describe('custom elements v1: snapshot store', () => {
       try {
         await mountWith(id => fixtureSet('event-first-offer', id));
 
-        await emitSet(fixtureSet(name));
+        // Newer than the mounted (1, 3), else it is only a stale delivery
+        const bad = fixtureSet(name);
+        await emitSet(
+          name.includes('bad-handle') ? { ...bad, version: 99 } : bad,
+        );
 
         // Reported; the rendered slot is surrendered and leaves the tree
         expect(warn).toHaveBeenCalledTimes(1);
@@ -1608,6 +1619,137 @@ describe('custom elements v1: wire fixtures', () => {
         'v1',
       ),
     ).toBe('string');
+  });
+});
+
+describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
+  const asProps = (
+    overrides: Partial<SlotRecordV1['context']>,
+  ): SlotRecordV1['context'] => ({ ...baseSlot().context, ...overrides });
+
+  describe('I9: enabled reaches the renderer', () => {
+    it('passes is_enabled as enabled and follows its changes', async () => {
+      await mountWith(id => fixtureSet('event-first-offer', id));
+      expect(lastProps().enabled).toBe(true);
+
+      await emitSet(
+        slotSet(1, 9, [
+          slot({
+            content_version: 9,
+            context: asProps({ is_enabled: false }),
+          }),
+        ]),
+      );
+      expect(lastProps().enabled).toBe(false);
+      expect(mounts).toBe(1);
+
+      await emitSet(
+        slotSet(1, 10, [
+          slot({
+            content_version: 10,
+            context: asProps({ is_enabled: true }),
+          }),
+        ]),
+      );
+      expect(lastProps().enabled).toBe(true);
+    });
+  });
+
+  describe('I4: a new subscription run starts from the native baseline', () => {
+    const activity = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>{view()}</React.Activity>
+    );
+
+    it('a no-host first reply after reveal clears the kept set', async () => {
+      await mountWith(
+        id => fixtureSet('event-first-offer', id),
+        activity('visible'),
+      );
+      expect(nativeIds()).toEqual(['1:h1:7']);
+
+      await render(activity('hidden'));
+      await render(activity('visible'));
+      await reply(1, slotSet(null, 0, []));
+      expect(nativeIds()).toEqual([]);
+
+      // The next host opens under a lower epoch than the kept one
+      await emitSet(slotSet(1, 1, [slot({ offer: offer({ token: 3 }) })]));
+      expect(nativeIds()).toEqual(['1:h1:3']);
+    });
+
+    it('a no-host reply after an event of the same run is stale', async () => {
+      await mountWith(
+        id => fixtureSet('event-first-offer', id),
+        activity('visible'),
+      );
+      await render(activity('hidden'));
+      await render(activity('visible'));
+      await emitSet(slotSet(1, 9, [slot({ offer: offer({ token: 8 }) })]));
+      await reply(1, slotSet(null, 0, []));
+      expect(nativeIds()).toEqual(['1:h1:8']);
+    });
+
+    it('a no-host first reply of the very first run changes nothing', async () => {
+      await render(view());
+      await emitSet(fixtureSet('event-first-offer'));
+      await reply(0, slotSet(null, 0, []));
+      expect(nativeIds()).toEqual(['1:h1:7']);
+    });
+  });
+
+  describe('I5: ordering comes before validation', () => {
+    it('a late malformed set older than the applied one never surrenders', async () => {
+      const warn = jest.spyOn(Log, 'warn');
+      try {
+        await render(view());
+        await emitSet(slotSet(1, 20, [slot()]));
+        expect(nativeIds()).toEqual(['1:h1:7']);
+
+        // duplicate handle, but (1, 6) is behind (1, 20)
+        await reply(0, fixtureSet('event-duplicate-handle.invalid'));
+
+        expect(requests(SURRENDER)).toEqual([]);
+        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('a malformed newer set still surrenders', async () => {
+      const warn = jest.spyOn(Log, 'warn');
+      try {
+        await render(view());
+        await emitSet(slotSet(1, 2, [slot()]));
+        await emitSet(fixtureSet('event-duplicate-handle.invalid'));
+        expect(requests(SURRENDER)).toHaveLength(1);
+        expect(nativeIds()).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('traces a stale malformed delivery as stale', async () => {
+      const seen: CustomElementsTraceDelivery[] = [];
+      setCustomElementsTraceObserver(event => {
+        if (event.type === 'delivery') seen.push(event);
+      });
+      try {
+        await render(view());
+        await emitSet(slotSet(1, 20, [slot()]));
+        await reply(0, fixtureSet('event-duplicate-handle.invalid'));
+        expect(seen.map(d => d.outcome)).toEqual(['applied', 'stale']);
+      } finally {
+        setCustomElementsTraceObserver(null);
+      }
+    });
+  });
+
+  describe('I6: the listener survives removeAllListeners', () => {
+    it('subscribes as persistent', async () => {
+      await render(view());
+      expect(mockRawOptions).toContainEqual([EVENT, { persistent: true }]);
+    });
   });
 });
 

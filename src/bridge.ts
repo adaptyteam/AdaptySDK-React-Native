@@ -99,9 +99,13 @@ export const $bridge = {
   addRawEventListener<
     Event extends NativeEventId,
     Cb extends (event: any) => void | Promise<void>,
-  >(event: Event, cb: Cb): EventSubscription {
+  >(
+    event: Event,
+    cb: Cb,
+    options?: { persistent?: boolean },
+  ): EventSubscription {
     if (!_bridge) initBridge(false);
-    return _bridge!.addRawEventListener(event, cb);
+    return _bridge!.addRawEventListener(event, cb, options);
   },
   removeAllEventListeners(keep?: readonly EventSubscription[]): void {
     if (!_bridge) initBridge(false);

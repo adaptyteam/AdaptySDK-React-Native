@@ -210,6 +210,19 @@ const recordProblem = (record: unknown): string | null => {
 };
 
 /**
+ * Order key of a delivery: `(epoch, version)` when the minimal envelope of
+ * `viewId` is sound, `null` otherwise. Read before the full validation.
+ */
+type Envelope = Pick<SlotSetV1, 'epoch' | 'version'>;
+const parseEnvelope = (raw: unknown, viewId: string): Envelope | null => {
+  if (!isObject(raw) || raw['view_id'] !== viewId) return null;
+  const { epoch, version } = raw;
+  if (epoch !== null && !isCounter(epoch)) return null;
+  if (!isCounter(version)) return null;
+  return { epoch, version };
+};
+
+/**
  * Validates a slot set of `viewId` against wire v1; returns the set or a
  * diagnostic. Additive fields pass.
  * @internal
@@ -242,7 +255,7 @@ export function parseSlotSet(raw: unknown, viewId: string): SlotSetV1 | string {
  * every epoch, and a newer epoch wins regardless of version.
  * @internal
  */
-export function compareSlotSets(a: SlotSetV1, b: SlotSetV1): number {
+export function compareSlotSets(a: Envelope, b: Envelope): number {
   if (a.epoch !== b.epoch) {
     if (a.epoch === null) return -1;
     if (b.epoch === null) return 1;
@@ -541,6 +554,8 @@ export function useSlotSubscription(
     if (!enabled) return;
     const subscriptionId = generateId();
     let active = true;
+    // An event of this run was applied: replies no longer reset the baseline
+    let appliedInRun = false;
     // Settles after every subscribe of this run: unsubscribe goes after them
     let pending: Promise<unknown> = Promise.resolve();
 
@@ -583,6 +598,35 @@ export function useSlotSubscription(
 
     const receive = (raw: unknown, delivery: 'reply' | 'event') => {
       if (!active) return;
+      const prev = own()?.set ?? null;
+      // Order first: a delivery that is not newer never reaches validation
+      // consequences, a late malformed one included
+      const envelope = parseEnvelope(raw, viewId);
+      // The first reply of a run is the native baseline: a no-host reply
+      // clears the set kept from an earlier run (route pruned natively)
+      const baseline =
+        delivery === 'reply' &&
+        !appliedInRun &&
+        envelope?.epoch === null &&
+        prev !== null &&
+        prev.epoch !== null;
+      if (
+        !baseline &&
+        envelope &&
+        prev &&
+        compareSlotSets(envelope, prev) <= 0
+      ) {
+        const parsed = parseSlotSet(raw, viewId);
+        trace({
+          type: 'delivery',
+          viewId,
+          subscriptionId,
+          delivery,
+          outcome: 'stale',
+          set: typeof parsed === 'string' ? null : parsed,
+        });
+        return;
+      }
       const set = parseSlotSet(raw, viewId);
       if (typeof set === 'string') {
         trace({
@@ -597,8 +641,7 @@ export function useSlotSubscription(
         fail(set);
         return;
       }
-      const prev = own()?.set ?? null;
-      const next = mergeSlotSet(prev, set);
+      const next = baseline ? set : mergeSlotSet(prev, set);
       const outcome = next !== prev ? 'applied' : 'stale';
       trace({
         type: 'delivery',
@@ -608,9 +651,13 @@ export function useSlotSubscription(
         outcome,
         set,
       });
-      if (next !== prev) commit(next);
+      if (next !== prev) {
+        if (delivery === 'event') appliedInRun = true;
+        commit(next);
+      }
     };
 
+    // Persistent: adapty.removeAllListeners() must not cut the store off
     const listener = $bridge.addRawEventListener(
       FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID,
       (raw: unknown) => {
@@ -620,6 +667,7 @@ export function useSlotSubscription(
         }
         receive(event['snapshot'], 'event');
       },
+      { persistent: true },
     );
 
     const subscribe = () => {
@@ -789,6 +837,7 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
             payload={payload}
             rawPayload={rawPayload}
             strings={context.strings}
+            enabled={context.is_enabled}
             bindings={context.bindings}
             assets={context.assets}
             sendMessage={sendMessage}

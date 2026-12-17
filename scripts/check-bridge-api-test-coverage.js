@@ -44,6 +44,25 @@ const KNOWN_UNCOVERED = new Set([
   'observer_restore_did_finish',
 ]);
 
+// Raw RPC of the custom elements hook (wire v1): sent through RNAdapty.handle
+// directly, not through the bridge coders, so a bridge sample does not apply.
+// Exempt only while the hook test file exercises the method by name; the wire
+// fixtures of @adapty/core drive those tests.
+const RAW_RPC_TEST_FILE = path.join(__dirname, '../src/ui/custom-elements-v1.test.tsx');
+const RAW_RPC_COVERED_BY_HOOK_TESTS = new Set([
+  'adapty_ui_subscribe_custom_elements',
+  'adapty_ui_unsubscribe_custom_elements',
+  'adapty_ui_send_custom_element_message',
+  'adapty_ui_surrender_custom_element',
+]);
+
+function rawRpcExercised(method) {
+  const content = fs.existsSync(RAW_RPC_TEST_FILE)
+    ? fs.readFileSync(RAW_RPC_TEST_FILE, 'utf8')
+    : '';
+  return content.includes(`'${method}'`);
+}
+
 /**
  * Extract all method names from api.d.ts Request types
  */
@@ -113,8 +132,14 @@ function analyzeCoverage() {
   const missingKnown = missing.filter(
     m => !INTERNAL_METHODS.has(m) && KNOWN_UNCOVERED.has(m),
   );
+  const missingRawRpc = missing.filter(
+    m => RAW_RPC_COVERED_BY_HOOK_TESTS.has(m) && rawRpcExercised(m),
+  );
   const missingPublicApi = missing.filter(
-    m => !INTERNAL_METHODS.has(m) && !KNOWN_UNCOVERED.has(m),
+    m =>
+      !INTERNAL_METHODS.has(m) &&
+      !KNOWN_UNCOVERED.has(m) &&
+      !missingRawRpc.includes(m),
   );
 
   // Print results
@@ -129,6 +154,14 @@ function analyzeCoverage() {
   if (missingKnown.length > 0) {
     console.log('⚠️  Known pre-existing gaps (tracked in KNOWN_UNCOVERED):');
     missingKnown.forEach(m => {
+      console.log(`   • ${m}`);
+    });
+    console.log('');
+  }
+
+  if (missingRawRpc.length > 0) {
+    console.log('✅ Raw RPC methods covered by hook tests (custom-elements-v1.test.tsx):');
+    missingRawRpc.forEach(m => {
       console.log(`   • ${m}`);
     });
     console.log('');

@@ -92,5 +92,21 @@ describe('NativeRequestHandler', () => {
       expect(nativeRemoves[1]).toHaveBeenCalledTimes(1);
       expect(nativeRemoves[2]).toHaveBeenCalledTimes(1);
     });
+
+    it('a persistent raw subscription survives removeAllEventListeners and still removes itself', () => {
+      const { handler, nativeRemoves } = createHandler();
+      const persistent = handler.addRawEventListener('ce_event', jest.fn(), {
+        persistent: true,
+      });
+      handler.addRawEventListener('raw_event', jest.fn());
+
+      handler.removeAllEventListeners();
+      expect(nativeRemoves[0]).not.toHaveBeenCalled();
+      expect(nativeRemoves[1]).toHaveBeenCalledTimes(1);
+
+      persistent.remove();
+      persistent.remove();
+      expect(nativeRemoves[0]).toHaveBeenCalledTimes(1);
+    });
   });
 });

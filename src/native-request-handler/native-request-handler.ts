@@ -69,8 +69,16 @@ export class NativeRequestHandler<
   addRawEventListener<
     Event extends string,
     Cb extends (event: any) => void | Promise<void>,
-  >(event: Event, cb: Cb): EventSubscription {
-    return this.track(this._emitter.addListener(event, cb));
+  >(
+    event: Event,
+    cb: Cb,
+    options?: { persistent?: boolean },
+  ): EventSubscription {
+    const subscription = this._emitter.addListener(event, cb);
+    // Persistent: not in _listeners, so removeAllEventListeners leaves it
+    return options?.persistent
+      ? this.idempotent(subscription)
+      : this.track(subscription);
   }
 
   addEventListener<Event extends string, CallbackData>(
@@ -116,6 +124,17 @@ export class NativeRequestHandler<
     ).addListener(event, consumeNativeCallback);
 
     return this.track(subscription);
+  }
+
+  private idempotent(subscription: EventSubscription): EventSubscription {
+    const remove = subscription.remove.bind(subscription);
+    let removed = false;
+    subscription.remove = () => {
+      if (removed) return;
+      removed = true;
+      remove();
+    };
+    return subscription;
   }
 
   // Makes remove() idempotent and drops the subscription from _listeners
