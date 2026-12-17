@@ -46,8 +46,9 @@ export interface AdaptyCustomElementProps {
   assets: Readonly<Record<string, AdaptyCustomElementAsset>>;
   /**
    * Whether the element is enabled in the flow (`false`: it must not take
-   * input). Native also blocks touch input, focus and accessibility of a
-   * disabled slot; reflect it in the controls (`editable`, `disabled`) too.
+   * input). The SDK blocks touch, focus and accessibility of a disabled slot
+   * (its slot view gets `pointerEvents="none"` and is hidden from
+   * accessibility); reflect it in the controls (`editable`, `disabled`) too.
    */
   enabled: boolean;
   /**

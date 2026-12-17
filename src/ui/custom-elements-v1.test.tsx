@@ -1657,6 +1657,55 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       );
       expect(lastProps().enabled).toBe(true);
     });
+
+    // RN Android hit-tests JS touches from the React root through the view
+    // tree, past native gating of the host: the slot itself must block them
+    it('a disabled slot takes no touches and is hidden from accessibility, restored on enable', async () => {
+      await mountWith(id => fixtureSet('event-first-offer', id));
+      const gate = () => {
+        const props = slotNodes()[0]!.props;
+        return {
+          pointerEvents: props['pointerEvents'],
+          importantForAccessibility: props['importantForAccessibility'],
+          accessibilityElementsHidden: props['accessibilityElementsHidden'],
+        };
+      };
+      const open = {
+        pointerEvents: 'auto',
+        importantForAccessibility: 'auto',
+        accessibilityElementsHidden: false,
+      };
+      expect(gate()).toEqual(open);
+      const marker = nativeIds()[0];
+
+      await emitSet(
+        slotSet(1, 9, [
+          slot({
+            content_version: 9,
+            context: asProps({ is_enabled: false }),
+          }),
+        ]),
+      );
+      expect(gate()).toEqual({
+        pointerEvents: 'none',
+        importantForAccessibility: 'no-hide-descendants',
+        accessibilityElementsHidden: true,
+      });
+      // Same slot view: native keeps its binding
+      expect(nativeIds()[0]).toBe(marker);
+      expect(mounts).toBe(1);
+
+      await emitSet(
+        slotSet(1, 10, [
+          slot({
+            content_version: 10,
+            context: asProps({ is_enabled: true }),
+          }),
+        ]),
+      );
+      expect(gate()).toEqual(open);
+      expect(nativeIds()[0]).toBe(marker);
+    });
   });
 
   describe('I4: a new subscription run starts from the native baseline', () => {

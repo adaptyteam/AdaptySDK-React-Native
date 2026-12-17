@@ -823,12 +823,19 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
     ...(maxWidth !== undefined && { maxWidth }),
     direction: offer.direction,
   };
+  // Mirrors the native input gate of a disabled slot. Required on Android: the
+  // React root hit-tests JS touches through the view tree itself, so native
+  // touch gating of the host never sees them
+  const inputBlocked = !context.is_enabled;
 
   return (
     <View
       nativeID={customElementSlotMarker(epoch, handle, offer.token)}
       collapsable={false}
       style={style}
+      pointerEvents={inputBlocked ? 'none' : 'auto'}
+      importantForAccessibility={inputBlocked ? 'no-hide-descendants' : 'auto'}
+      accessibilityElementsHidden={inputBlocked}
     >
       {Component ? (
         <SlotErrorBoundary onError={onRendererError}>
