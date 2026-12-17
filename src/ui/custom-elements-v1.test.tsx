@@ -578,11 +578,12 @@ describe('custom elements v1: snapshot store', () => {
       }
     });
 
-    it('a malformed subscribe reply surrenders the rendered slots and is never an empty flow', async () => {
+    it('an unidentifiable subscribe reply keeps the rendered slots and resubscribes', async () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await render(view());
         await emitSet(fixtureSet('event-first-offer'));
+        // A late reply whose epoch cannot be ordered: nothing proves it newer
         await reply(0, {
           view_id: hostViewId(),
           epoch: 'A',
@@ -591,11 +592,14 @@ describe('custom elements v1: snapshot store', () => {
         });
 
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(requests(SURRENDER)).toEqual([
-          expect.objectContaining({ epoch: 1, handle: 'h1' }),
-        ]);
-        expect(nativeIds()).toEqual([]);
+        expect(requests(SURRENDER)).toEqual([]);
+        expect(nativeIds()).toEqual(['1:h1:7']);
         expect(requests(UNSUBSCRIBE)).toEqual([]);
+        // Same subscription asked again for its snapshot
+        expect(subscribes).toHaveLength(2);
+        expect(subscribes[1]!.subscriptionId).toBe(
+          subscribes[0]!.subscriptionId,
+        );
       } finally {
         warn.mockRestore();
       }
@@ -1819,6 +1823,78 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
         await emitSet(slotSet(1, 20, [slot()]));
         await reply(0, fixtureSet('event-duplicate-handle.invalid'));
         expect(seen.map(d => d.outcome)).toEqual(['applied', 'stale']);
+      } finally {
+        setCustomElementsTraceObserver(null);
+      }
+    });
+  });
+
+  describe('I5 remainder: an unidentifiable envelope never surrenders', () => {
+    it('an event with an unidentifiable envelope keeps the handles and resubscribes once', async () => {
+      const warn = jest.spyOn(Log, 'warn');
+      try {
+        await mountWith(id => fixtureSet('event-first-offer', id));
+        const send = lastProps().sendMessage;
+
+        await emitSet({ ...fixtureSet('event-first-offer'), epoch: 'A' });
+        expect(requests(SURRENDER)).toEqual([]);
+        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(unmounts).toBe(0);
+        expect(subscribes).toHaveLength(2);
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        // While that resubscribe is open, another one only logs
+        await emitSet({ ...fixtureSet('event-first-offer'), version: 'x' });
+        expect(subscribes).toHaveLength(2);
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(requests(SURRENDER)).toEqual([]);
+
+        // The current handle still sends
+        await expect(send({ a: 1 })).resolves.toBe(true);
+
+        // The resubscribe reply applies, and a later unidentifiable one may resubscribe again
+        await reply(1, slotSet(1, 4, [slot()]));
+        expect(nativeIds()).toEqual(['1:h1:7']);
+        await emitSet({ ...fixtureSet('event-first-offer'), view_id: 'other' });
+        expect(subscribes).toHaveLength(3);
+        expect(requests(SURRENDER)).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('a subscribe reply of another subscription keeps the handles and resubscribes', async () => {
+      const warn = jest.spyOn(Log, 'warn');
+      try {
+        await render(view());
+        await emitSet(fixtureSet('event-first-offer'));
+        await act(async () => {
+          subscribes[0]!.resolve(
+            JSON.stringify({
+              success: { subscription_id: 'other', snapshot: null },
+            }),
+          );
+        });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(requests(SURRENDER)).toEqual([]);
+        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(subscribes).toHaveLength(2);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('traces an unidentifiable delivery as malformed', async () => {
+      const seen: CustomElementsTraceDelivery[] = [];
+      setCustomElementsTraceObserver(event => {
+        if (event.type === 'delivery') seen.push(event);
+      });
+      try {
+        await render(view());
+        await emitSet(slotSet(1, 2, [slot()]));
+        await emitSet({ ...slotSet(1, 3, [slot()]), epoch: 'A' });
+        expect(seen.map(d => d.outcome)).toEqual(['applied', 'malformed']);
+        expect(seen[1]!.problem).toMatch(/unidentifiable/);
       } finally {
         setCustomElementsTraceObserver(null);
       }

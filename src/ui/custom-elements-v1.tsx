@@ -211,14 +211,17 @@ const recordProblem = (record: unknown): string | null => {
 
 /**
  * Order key of a delivery: `(epoch, version)` when the minimal envelope of
- * `viewId` is sound, `null` otherwise. Read before the full validation.
+ * `viewId` is sound, `null` otherwise. Read before the full validation. A
+ * version past the counter range still orders (it is provably newer), and the
+ * full validation rejects it.
  */
 type Envelope = Pick<SlotSetV1, 'epoch' | 'version'>;
 const parseEnvelope = (raw: unknown, viewId: string): Envelope | null => {
   if (!isObject(raw) || raw['view_id'] !== viewId) return null;
   const { epoch, version } = raw;
   if (epoch !== null && !isCounter(epoch)) return null;
-  if (!isCounter(version)) return null;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 0)
+    return null;
   return { epoch, version };
 };
 
@@ -534,10 +537,13 @@ const withoutSurrendered = (set: SlotSetV1, keys: Set<string>): SlotSetV1 => {
  * The set belongs to `viewId`: a re-run with the same id (StrictMode,
  * `<Activity>` show) keeps it, so mounted slots stay mounted.
  *
- * A malformed set is reported and ignored: the last valid set stays the
+ * A malformed newer set is reported and ignored: the last valid set stays the
  * ordering reference, and every rendered slot is surrendered and no longer
  * rendered, so native shows its fallback. Surrender is final per
  * `(epoch, handle)`; later valid sets still apply and new handles render.
+ * A delivery whose envelope cannot be ordered (or a subscribe reply of another
+ * subscription) is only logged: the slots stay and the same subscription asks
+ * again, at most once until the next processed delivery.
  *
  * @internal
  */
@@ -559,6 +565,9 @@ export function useSlotSubscription(
     let baselineConsumed = false;
     // Settles after every subscribe of this run: unsubscribe goes after them
     let pending: Promise<unknown> = Promise.resolve();
+    // A resubscribe asked by an unidentifiable delivery is open; cleared by
+    // the next processed delivery, so a broken native side cannot loop
+    let recovering = false;
 
     const own = () =>
       storeRef.current?.viewId === viewId ? storeRef.current : null;
@@ -597,27 +606,57 @@ export function useSlotSubscription(
       commit(last.set);
     };
 
+    // Nothing proves an unidentifiable delivery newer than the applied set, so
+    // the current handles stay; the same subscription asks for a fresh snapshot
+    const unidentifiable = (
+      problem: string,
+      delivery: 'reply' | 'event',
+    ): void => {
+      Log.warn(
+        'useSlotSubscription',
+        () =>
+          'Unidentifiable custom elements snapshot: ignored, current slots kept',
+        () => ({ viewId, subscriptionId, problem, recovering }),
+      );
+      trace({
+        type: 'delivery',
+        viewId,
+        subscriptionId,
+        delivery,
+        outcome: 'malformed',
+        set: null,
+        problem: `unidentifiable: ${problem}`,
+      });
+      if (recovering) return;
+      recovering = true;
+      subscribe();
+    };
+
     const receive = (raw: unknown, delivery: 'reply' | 'event') => {
       if (!active) return;
       const prev = own()?.set ?? null;
       // Order first: a delivery that is not newer never reaches validation
       // consequences, a late malformed one included
       const envelope = parseEnvelope(raw, viewId);
+      if (!envelope) {
+        const problem = parseSlotSet(raw, viewId);
+        unidentifiable(
+          typeof problem === 'string' ? problem : 'invalid envelope',
+          delivery,
+        );
+        return;
+      }
+      recovering = false;
       // The first reply of a run is the native baseline: a no-host reply
       // clears the set kept from an earlier run (route pruned natively)
       const baseline =
         delivery === 'reply' &&
         !baselineConsumed &&
-        envelope?.epoch === null &&
+        envelope.epoch === null &&
         prev !== null &&
         prev.epoch !== null;
       if (delivery === 'reply') baselineConsumed = true;
-      if (
-        !baseline &&
-        envelope &&
-        prev &&
-        compareSlotSets(envelope, prev) <= 0
-      ) {
+      if (!baseline && prev && compareSlotSets(envelope, prev) <= 0) {
         const parsed = parseSlotSet(raw, viewId);
         trace({
           type: 'delivery',
@@ -684,7 +723,7 @@ export function useSlotSubscription(
             !isObject(success) ||
             success['subscription_id'] !== subscriptionId
           ) {
-            if (active) fail('invalid subscribe reply');
+            if (active) unidentifiable('invalid subscribe reply', 'reply');
             return;
           }
           receive(success['snapshot'], 'reply');
