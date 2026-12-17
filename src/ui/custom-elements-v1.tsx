@@ -554,8 +554,9 @@ export function useSlotSubscription(
     if (!enabled) return;
     const subscriptionId = generateId();
     let active = true;
-    // An event of this run was applied: replies no longer reset the baseline
-    let appliedInRun = false;
+    // The baseline is the first processed reply of the run; any applied event
+    // or earlier reply of this run consumes it
+    let baselineConsumed = false;
     // Settles after every subscribe of this run: unsubscribe goes after them
     let pending: Promise<unknown> = Promise.resolve();
 
@@ -606,10 +607,11 @@ export function useSlotSubscription(
       // clears the set kept from an earlier run (route pruned natively)
       const baseline =
         delivery === 'reply' &&
-        !appliedInRun &&
+        !baselineConsumed &&
         envelope?.epoch === null &&
         prev !== null &&
         prev.epoch !== null;
+      if (delivery === 'reply') baselineConsumed = true;
       if (
         !baseline &&
         envelope &&
@@ -652,7 +654,7 @@ export function useSlotSubscription(
         set,
       });
       if (next !== prev) {
-        if (delivery === 'event') appliedInRun = true;
+        baselineConsumed = true;
         commit(next);
       }
     };

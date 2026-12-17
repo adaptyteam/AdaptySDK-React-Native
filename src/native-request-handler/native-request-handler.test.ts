@@ -93,6 +93,30 @@ describe('NativeRequestHandler', () => {
       expect(nativeRemoves[2]).toHaveBeenCalledTimes(1);
     });
 
+    it('a persistent raw subscription keeps delivering after removeAllEventListeners', () => {
+      const handler = new NativeRequestHandler<string, string>({
+        handle: jest.fn(),
+        addListener: jest.fn(),
+        removeListeners: jest.fn(),
+      } as unknown as Spec);
+      const callbacks: ((payload: unknown) => void)[] = [];
+      handler._emitter = {
+        addListener: jest.fn(
+          (_event: string, cb: (payload: unknown) => void) => {
+            callbacks.push(cb);
+            return { remove: jest.fn() };
+          },
+        ),
+      } as unknown as NativeEventEmitter;
+      const received = jest.fn();
+      handler.addRawEventListener('ce_event', received, { persistent: true });
+
+      handler.removeAllEventListeners();
+      callbacks[0]!('{"n":1}');
+      callbacks[0]!('{"n":2}');
+      expect(received).toHaveBeenCalledTimes(2);
+    });
+
     it('a persistent raw subscription survives removeAllEventListeners and still removes itself', () => {
       const { handler, nativeRemoves } = createHandler();
       const persistent = handler.addRawEventListener('ce_event', jest.fn(), {

@@ -257,6 +257,13 @@ const fixtureSet = (name: string, viewId = hostViewId()): SlotSetV1 => ({
   view_id: viewId,
 });
 
+// A malformed fixture must also be newer than the mounted (1, 3), else it is
+// only stale; an out-of-range version (counter overflow) is the malformation
+const newerThanMounted = (set: SlotSetV1): SlotSetV1 =>
+  Number.isSafeInteger(set.version) && set.version <= 3
+    ? { ...set, version: 99 }
+    : set;
+
 const lastSubscribe = () => subscribes[subscribes.length - 1]!;
 
 const reply = async (index: number, snapshot: unknown) => {
@@ -544,10 +551,7 @@ describe('custom elements v1: snapshot store', () => {
         await mountWith(id => fixtureSet('event-first-offer', id));
 
         // Newer than the mounted (1, 3), else it is only a stale delivery
-        const bad = fixtureSet(name);
-        await emitSet(
-          name.includes('bad-handle') ? { ...bad, version: 99 } : bad,
-        );
+        await emitSet(newerThanMounted(fixtureSet(name)));
 
         // Reported; the rendered slot is surrendered and leaves the tree
         expect(warn).toHaveBeenCalledTimes(1);
@@ -1672,7 +1676,8 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       await reply(1, slotSet(null, 0, []));
       expect(nativeIds()).toEqual([]);
 
-      // The next host opens under a lower epoch than the kept one
+      // Same epoch, lower version than the cleared set: it applies because the
+      // baseline reset the store
       await emitSet(slotSet(1, 1, [slot({ offer: offer({ token: 3 }) })]));
       expect(nativeIds()).toEqual(['1:h1:3']);
     });
@@ -1687,6 +1692,32 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       await emitSet(slotSet(1, 9, [slot({ offer: offer({ token: 8 }) })]));
       await reply(1, slotSet(null, 0, []));
       expect(nativeIds()).toEqual(['1:h1:8']);
+    });
+
+    it('a late no-host reply of the same run does not clear the live set', async () => {
+      const appStateListeners = new Set<(status: string) => void>();
+      const RN = jest.requireMock<{ AppState?: unknown }>('react-native');
+      const saved = RN.AppState;
+      RN.AppState = {
+        addEventListener: (_type: string, cb: (status: string) => void) => {
+          appStateListeners.add(cb);
+          return { remove: () => appStateListeners.delete(cb) };
+        },
+      };
+      try {
+        await render(view());
+        // Second subscribe in the same run
+        await act(async () => appStateListeners.forEach(cb => cb('active')));
+        expect(subscribes).toHaveLength(2);
+
+        // Replies arrive reordered: #2 first, then the late #1
+        await reply(1, slotSet(1, 4, [slot({ offer: offer({ token: 4 }) })]));
+        expect(nativeIds()).toEqual(['1:h1:4']);
+        await reply(0, slotSet(null, 0, []));
+        expect(nativeIds()).toEqual(['1:h1:4']);
+      } finally {
+        RN.AppState = saved;
+      }
     });
 
     it('a no-host first reply of the very first run changes nothing', async () => {
