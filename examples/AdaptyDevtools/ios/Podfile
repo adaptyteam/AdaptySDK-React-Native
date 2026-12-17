@@ -18,11 +18,9 @@ prepare_react_native_project!
 # (used by CI "Pure CocoaPods") switches this example to the legacy CocoaPods pods.
 devtools_disable_spm = ENV['DEVTOOLS_DISABLE_SPM'] == '1'
 
-# Static frameworks in both modes. With spm_dependency React Native still warns that static
-# linking may cause linker errors, but it builds since RN 0.89 (fixed module map paths, RN #59182);
-# the canary covers dynamic linkage. Both modes keep Pods_AdaptyRnSdkExample.framework, so the
-# Xcode project is the same.
-use_frameworks! :linkage => :static
+# No use_frameworks!: pods are static libraries, the RN template default. With spm_dependency this
+# is the path RN 0.89 fixed (module map of a pod named unlike its module, RN #59182), so CI covers
+# it here; the canary covers dynamic linkage. React Native's static linking warning is expected.
 
 target 'AdaptyRnSdkExample' do
   # Sets the SDK's internal $AdaptyDisableSPM (never set it by hand) and pins Adapty, AdaptyUI

@@ -23,6 +23,7 @@ import {
   GET_PROFILE_RESPONSE_WITH_CUSTOM_ATTRS,
   GET_PROFILE_RESPONSE_PLAY_STORE_OFFER,
   GET_PROFILE_RESPONSE_WITH_PREMIUM,
+  GET_PROFILE_RESPONSE_WITH_VIRTUAL_CURRENCIES,
   UPDATE_PROFILE_RESPONSE_SUCCESS,
   UPDATE_PROFILE_RESPONSE_ERROR,
 } from '../shared/bridge-samples';
@@ -167,6 +168,22 @@ describe('Adapty - Profile', () => {
       expect(accessLevel?.store).toBe('app_store');
       expect(accessLevel?.offerId).toBeUndefined();
       expect(accessLevel?.android?.offerId).toBeUndefined();
+    });
+  });
+
+  describe('Virtual currencies', () => {
+    it('should decode virtual_currencies balances', async () => {
+      resetBridge();
+      nativeMock = createNativeModuleMock({
+        activate: ACTIVATE_RESPONSE_SUCCESS,
+        get_profile: GET_PROFILE_RESPONSE_WITH_VIRTUAL_CURRENCIES,
+      });
+      adapty = new Adapty();
+      await adapty.activate('test_api_key');
+
+      const profile = await adapty.getProfile();
+
+      expect(profile.virtualCurrencies?.['coins']?.available).toBe(120);
     });
   });
 

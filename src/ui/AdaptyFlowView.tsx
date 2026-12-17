@@ -65,8 +65,10 @@ export type AdaptyFlowViewProps = ViewProps & {
    * list) remounts the native view and restarts the flow. Swapping the
    * `customResolver` function does not.
    *
-   * A malformed `preferredLocales` or `localizationStrategy` (e.g. from
-   * untyped JS) throws `encodingFailed` (2009) during render.
+   * Encoding during render throws `encodingFailed` (2009) for invalid
+   * `preferredLocales` or `localizationStrategy`, or if a supplied `startPayload`
+   * is `null`, an array, or a non-object. Supply a JSON-serializable plain
+   * object for `startPayload`. Serializability is unchecked.
    */
   params: CreateFlowViewParamsInput;
   onCloseButtonPress?: FlowEventHandlers['onCloseButtonPress'];

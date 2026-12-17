@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/adaptyteam/AdaptySDK-iOS.git",
       "state" : {
-        "revision" : "c2e8801740a362d5a077371ed421f776853cf8df",
-        "version" : "4.6.1"
+        "revision" : "b12dbb7855db50a84978d1bc35e9b779bb2294e7",
+        "version" : "4.8.0"
       }
     }
   ],

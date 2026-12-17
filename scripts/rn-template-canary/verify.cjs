@@ -25,6 +25,8 @@ const ADAPTY_SPECS_REPO =
   'https://github.com/adaptyteam/AdaptySDK-CocoaPods-Specs.git';
 const REQUIRED_SPEC_REPO_PODS = ['Adapty', 'AdaptyUI', 'AdaptyPlugin'];
 const FRAMEWORK = 'react_native_adapty_sdk';
+const POD = 'react-native-adapty-sdk';
+const STATIC_LIBRARY = 'com.apple.product-type.library.static';
 
 // Order matters: `libPods-` must be reported before the `Pods-` it contains.
 const COCOAPODS_LEFTOVERS = ['[CP] ', 'Pods_', 'libPods-', 'Pods-'];
@@ -92,6 +94,21 @@ function pbxprojIsPureSpm(pbxproj) {
     }
   }
   return { ok: true };
+}
+
+// productType of the PBXNativeTarget named `targetName`, unquoted, or null.
+function pbxprojTargetProductType(pbxproj, targetName) {
+  const targets = pbxproj.matchAll(
+    /isa = PBXNativeTarget;([\s\S]*?)\n\t\t\};/g,
+  );
+  for (const [, body] of targets) {
+    const name = /\n\t\t\tname = "?([^";]+)"?;/.exec(body);
+    if (name && name[1] === targetName) {
+      const type = /\n\t\t\tproductType = "?([^";]+)"?;/.exec(body);
+      return type ? type[1] : null;
+    }
+  }
+  return null;
 }
 
 // Body of the first block-bodied getPackages, or null.
@@ -208,6 +225,33 @@ function verifyPodsSpm({ appDir, appDot, executable }, exec, failures) {
   } else {
     failures.push(`binary not found: ${executable}`);
   }
+  checkAdaptyIosPinned(appDir, failures);
+}
+
+// spm_dependency without use_frameworks!: the pod is a static library linked into the app
+function verifyPodsSpmStatic({ appDir, appDot, executable }, exec, failures) {
+  // A static framework would pass the other checks but skips RN's static-library path
+  const pbxPath = path.join(appDir, 'ios/Pods/Pods.xcodeproj/project.pbxproj');
+  const pbx = readOrFail(pbxPath, failures, 'Pods project');
+  if (pbx !== null) {
+    const type = pbxprojTargetProductType(pbx, POD);
+    if (type !== STATIC_LIBRARY) {
+      failures.push(
+        `${pbxPath}: ${POD} target is ${
+          type ?? 'missing'
+        }, expected ${STATIC_LIBRARY}`,
+      );
+    }
+  }
+  const fw = path.join(appDot, 'Frameworks', `${FRAMEWORK}.framework`);
+  if (fs.existsSync(fw)) {
+    failures.push(`${fw} is embedded, expected a static library`);
+  }
+  checkClasses(executable, exec, failures);
+  checkAdaptyIosPinned(appDir, failures);
+}
+
+function checkAdaptyIosPinned(appDir, failures) {
   const iosDir = path.join(appDir, 'ios');
   const resolved = findPackageResolved(iosDir);
   if (!resolved.length) {
@@ -260,6 +304,7 @@ function verifySpm({ appDir, appName, executable }, exec, failures) {
 
 const IOS_CHECKS = {
   'pods-spm': verifyPodsSpm,
+  'pods-spm-static': verifyPodsSpmStatic,
   pods: verifyPods,
   spm: verifySpm,
 };
@@ -361,6 +406,7 @@ module.exports = {
   specRepoPods,
   resolvedHasAdaptyIos,
   pbxprojIsPureSpm,
+  pbxprojTargetProductType,
   packageListRegistersAdapty,
   keptUnrenamed,
   captureExec,

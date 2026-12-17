@@ -117,6 +117,22 @@ export const GET_PROFILE_RESPONSE_PLAY_STORE_OFFER: components['requests']['GetP
   };
 
 /**
+ * GetProfile response with virtual currency balances
+ */
+export const GET_PROFILE_RESPONSE_WITH_VIRTUAL_CURRENCIES: components['requests']['GetProfile.Response'] =
+  {
+    success: {
+      profile_id: 'profile_vc',
+      segment_hash: 'segment_abc',
+      is_test_user: false,
+      timestamp: 1704067200000,
+      virtual_currencies: {
+        coins: { available: 120 },
+      },
+    },
+  };
+
+/**
  * UpdateProfile request with custom attributes
  */
 export const UPDATE_PROFILE_REQUEST_CUSTOM_ATTRS: components['requests']['UpdateProfile.Request'] =

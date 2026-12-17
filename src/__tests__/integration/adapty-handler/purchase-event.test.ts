@@ -98,6 +98,9 @@ describe('Adapty - Purchase Event', () => {
     expect(accessLevel.isInGracePeriod).toBe(false);
     expect(accessLevel.isRefund).toBe(false);
 
+    // Virtual currency balances are carried by the event profile
+    expect(profile.virtualCurrencies?.['coins']?.available).toBe(75);
+
     // Verify no circular references
     expect(() => JSON.stringify(profile)).not.toThrow();
   });

@@ -1,12 +1,13 @@
 name: Newest RN Compatibility
 
 # Does this checkout of the SDK still build in a brand-new app from the newest RN template, set
-# up in each iOS install mode (CocoaPods + SPM, CocoaPods only, pure SPM) and on Android? The
-# example apps are pinned and hand-made, so they cannot see a template change coming. Each mode
-# also builds a control app without Adapty: a failing control means RN / toolchain is broken,
-# not the SDK. All patching and checks live in scripts/rn-template-canary/cli.cjs (runnable
-# locally); this file only drives it. Cron runs on `master`; `workflow_dispatch` is offered only
-# once this file is on `master` (`gh workflow run newest-rn-compat.yml --ref <branch>`).
+# up in each iOS install mode (CocoaPods + SPM with dynamic frameworks and with the template's
+# static libraries, CocoaPods only, pure SPM) and on Android? The example apps are pinned and
+# hand-made, so they cannot see a template change coming. Each mode also builds a control app
+# without Adapty, except pods-spm-static: the pods control builds the same untouched template. A
+# failing control means RN / toolchain is broken, not the SDK. All patching and checks live in scripts/rn-template-canary/cli.cjs
+# (runnable locally); this file only drives it. Cron runs on `master`; `workflow_dispatch` is
+# offered only once this file is on `master` (`gh workflow run newest-rn-compat.yml --ref <branch>`).
 # Deliberately cold: no caches anywhere.
 
 on:
@@ -133,6 +134,7 @@ jobs:
           - { mode: pods-spm, variant: control, xcode: '26', config: release, label: xcode-26 }
           - { mode: pods-spm, variant: adapty, xcode: '27', config: debug, label: debug }
           - { mode: pods-spm, variant: adapty, xcode: '26', config: debug, label: xcode-26-debug }
+          - { mode: pods-spm-static, variant: adapty, xcode: '27', config: release }
           - { mode: pods, variant: adapty, xcode: '27', config: release }
           - { mode: pods, variant: control, xcode: '27', config: release }
           - { mode: spm, variant: adapty, xcode: '27', config: release }

@@ -686,6 +686,7 @@ describe('renderSummary', () => {
         LABELLED,
         'ios/pods-spm (debug)',
         'ios/pods-spm (xcode-26-debug)',
+        'ios/pods-spm-static',
         'ios/pods',
         'ios/spm',
         'ios/spm (xcode-26)',
@@ -775,6 +776,52 @@ describe('renderSummary', () => {
       });
       expect(cells(row(md, LABELLED))[4]).toBe('no report (success)');
       expect(cells(row(md, 'ios/pods-spm'))[5]).toBe('green');
+    });
+  });
+
+  describe('single-variant row (pods-spm-static)', () => {
+    const TITLE = 'ios/pods-spm-static';
+    const job = {
+      name: 'ios (pods-spm-static, adapty)',
+      conclusion: 'success',
+      run_attempt: 1,
+      started_at: T0,
+    };
+
+    test('ok adapty report → green, control cell is a dash', () => {
+      const md = renderSummary({
+        ...base,
+        reports: [
+          ...allReports(),
+          report({ mode: 'pods-spm-static', variant: 'adapty' }),
+        ],
+        jobs: [...allJobs(), job],
+      });
+      const c = cells(row(md, TITLE));
+      expect(c[3]).toBe('—');
+      expect(c[4]).toBe('ok');
+      expect(c[5]).toBe('green');
+    });
+
+    test('its report never fills the pods or pods-spm rows', () => {
+      const md = renderSummary({
+        ...base,
+        reports: [report({ mode: 'pods-spm-static', variant: 'adapty' })],
+        jobs: [job],
+      });
+      for (const target of ['ios/pods', 'ios/pods-spm']) {
+        const c = cells(row(md, target));
+        expect(c[3]).toBe('no report (not found)');
+        expect(c[4]).toBe('no report (not found)');
+      }
+      expect(cells(row(md, TITLE))[4]).toBe('ok');
+    });
+
+    test('the pods pair never fills it', () => {
+      const md = renderSummary({ ...base, reports: allReports() });
+      const c = cells(row(md, TITLE));
+      expect(c[4]).toBe('no report (not found)');
+      expect(c[5]).toBe('canary did not run');
     });
   });
 

@@ -54,7 +54,13 @@ test('fixtures come from the expected template', () => {
 });
 
 test('MODES lists every mode', () =>
-  expect(MODES).toEqual(['pods-spm', 'pods', 'spm', 'android']));
+  expect(MODES).toEqual([
+    'pods-spm',
+    'pods-spm-static',
+    'pods',
+    'spm',
+    'android',
+  ]));
 
 describe('pods-spm', () => {
   test('adds dynamic frameworks right after prepare_react_native_project!', () => {
@@ -68,6 +74,23 @@ describe('pods-spm', () => {
   test('control output equals adapty output', () =>
     expect(apply('pods-spm', true, 'ios/Podfile')).toBe(
       apply('pods-spm', false, 'ios/Podfile'),
+    ));
+});
+
+describe('pods-spm-static', () => {
+  test('keeps the template Podfile, so pods stay static libraries', () => {
+    for (const control of [false, true]) {
+      expect(
+        planEdits('pods-spm-static', { control }).filter(
+          e => e.file === 'ios/Podfile',
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  test('adapty still references the SDK from App.tsx', () =>
+    expect(count(apply('pods-spm-static', false, 'App.tsx'), APP_IMPORT)).toBe(
+      1,
     ));
 });
 
