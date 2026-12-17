@@ -229,7 +229,10 @@ public final class RNAdaptyImpl: NSObject {
         #if DEBUG
         // Slot conformance trace latches; raw JSON in, raw JSON out, bypassing AdaptyPlugin
         if method == AdaptyCustomElementsV1Debug.method {
-            Task { @MainActor in completion(AdaptyCustomElementsV1Debug.handle(args)) }
+            // Same main-queue order as the custom element calls, so latches order against them.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { completion(AdaptyCustomElementsV1Debug.handle(args)) }
+            }
             return
         }
         #endif

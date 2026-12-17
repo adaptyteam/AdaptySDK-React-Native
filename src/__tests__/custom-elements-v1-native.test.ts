@@ -168,6 +168,19 @@ describe('ios v1 wiring', () => {
     );
   });
 
+  it('orders the DEBUG trace latch call on the same main queue hop', () => {
+    const handle =
+      impl.match(/public func handle\([\s\S]*?\n {4}\}\n/)?.[0] ?? '';
+    const debug = handle.slice(
+      handle.indexOf('AdaptyCustomElementsV1Debug.method'),
+      handle.indexOf('#endif'),
+    );
+    expect(debug).toMatch(
+      /DispatchQueue\.main\.async[\s\S]*MainActor\.assumeIsolated/,
+    );
+    expect(debug).not.toMatch(/\bTask\b/);
+  });
+
   it('leaves physical removal of a slot child to the lease adapter', () => {
     const unmount =
       component.match(/unmountChildComponentView[\s\S]*?\n\}/)?.[0] ?? '';
