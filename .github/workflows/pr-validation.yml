@@ -8,6 +8,10 @@ on:
     types: [opened, synchronize, reopened]
   workflow_call:  # Allow this workflow to be called by other workflows
 
+concurrency:
+  group: pr-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+
 jobs:
   setup:
     runs-on: ubuntu-24.04
@@ -37,19 +41,11 @@ jobs:
       if: steps.cache-node-modules.outputs.cache-hit != 'true'
       run: yarn install --frozen-lockfile --prefer-offline
 
-  validate-pr:
+  js-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    name: JS Checks
     needs: setup
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - check-type: js-checks
-            name: "JS Checks"
-          - check-type: android
-            name: "Android Build"
-    name: ${{ matrix.name }}
 
     steps:
     - name: Checkout code
@@ -69,54 +65,66 @@ jobs:
           node-modules-${{ runner.os }}-
 
     - name: Update versions
-      if: matrix.check-type == 'js-checks'
       run: yarn update-versions
 
     - name: Run Prettier check
-      if: matrix.check-type == 'js-checks'
       run: yarn format-check
 
     # The build config excludes tests, so type-level tests are checked only here
     - name: Run TypeScript type check
-      if: matrix.check-type == 'js-checks'
       run: yarn tsc
 
     - name: Run TypeScript build
-      if: matrix.check-type == 'js-checks'
       run: yarn build
 
     - name: Run ESLint
-      if: matrix.check-type == 'js-checks'
       run: yarn lint
 
     - name: Run unit tests
-      if: matrix.check-type == 'js-checks'
       run: yarn test
 
     - name: Check bridge API test coverage
-      if: matrix.check-type == 'js-checks'
       run: yarn test:coverage
 
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    name: Android Build
+    needs: setup
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+
+    - name: Restore node_modules cache
+      uses: actions/cache/restore@v5
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+        restore-keys: |
+          node-modules-${{ runner.os }}-
+
     - name: Setup Java
-      if: matrix.check-type == 'android'
       uses: actions/setup-java@v5
       with:
         distribution: 'temurin'
         java-version: '21'
 
     # - name: Setup Android SDK
-    #   if: matrix.check-type == 'android'
     #   uses: android-actions/setup-android@v3
 
-#    - name: Setup NDK
-#      if: matrix.check-type == 'android'
-#      uses: nttld/setup-ndk@v1
-#      with:
-#        ndk-version: r27b
-#        link-to-sdk: true
+    # - name: Setup NDK
+    #   uses: nttld/setup-ndk@v1
+    #   with:
+    #     ndk-version: r27b
+    #     link-to-sdk: true
 
     - name: Cache Gradle dependencies
-      if: matrix.check-type == 'android'
       uses: actions/cache@v5
       with:
         path: |
@@ -128,7 +136,6 @@ jobs:
           gradle-${{ runner.os }}-
 
     - name: Cache example app node_modules
-      if: matrix.check-type == 'android'
       id: cache-example-node-modules
       uses: actions/cache@v5
       with:
@@ -138,25 +145,22 @@ jobs:
           example-node-modules-${{ runner.os }}-
 
     - name: Install example app dependencies
-      if: matrix.check-type == 'android' && steps.cache-example-node-modules.outputs.cache-hit != 'true'
+      if: steps.cache-example-node-modules.outputs.cache-hit != 'true'
       run: |
         cd examples/AdaptyDevtools
         yarn install --frozen-lockfile
 
     - name: Build package and install
-      if: matrix.check-type == 'android'
       run: |
         cd examples/AdaptyDevtools
         yarn update-sdk-full
 
     - name: Run TypeScript check
-      if: matrix.check-type == 'android'
       run: |
         cd examples/AdaptyDevtools
         yarn tsc
 
     - name: Run Android build (debug)
-      if: matrix.check-type == 'android'
       run: |
         cd examples/AdaptyDevtools/android
         ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a
@@ -165,7 +169,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     name: iOS Build (CocoaPods, Debug)
-    needs: validate-pr
+    needs: setup
 
     steps:
     - name: Checkout code
