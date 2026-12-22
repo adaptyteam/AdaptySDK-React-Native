@@ -81,6 +81,10 @@ export interface AdaptyCustomElementProps {
 
 /**
  * Components rendering custom elements, keyed by `custom_type`.
+ *
+ * A component may suspend (`React.lazy`, `use`). Before its first appearance
+ * the authored fallback stays; later the slot keeps the size of the last
+ * content and is empty until the component is back.
  * @public
  */
 export type AdaptyCustomElements = Readonly<

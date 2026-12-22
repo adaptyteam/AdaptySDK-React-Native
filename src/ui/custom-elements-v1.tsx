@@ -1,11 +1,12 @@
 import React, {
   memo,
+  Suspense,
   useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
 } from 'react';
-import { View, type ViewStyle } from 'react-native';
+import { View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import type { SlotContextV1, SlotOfferV1, SlotSetV1 } from '@adapty/core';
 import { Log } from '@/logger';
 import type { Spec as NativeRNAdaptySpec } from '@/specs/NativeRNAdapty';
@@ -117,6 +118,32 @@ class SlotErrorBoundary extends React.Component<
   }
 }
 
+type Size = { width: number; height: number };
+
+/**
+ * Suspense fallback of a slot: an empty view of the last content size, so the
+ * slot does not shrink while React hides the content (`display: none`).
+ * Nothing when no size is known.
+ */
+const HeldContent: React.FC<{
+  size: React.RefObject<Size | null>;
+  held: React.RefObject<boolean>;
+  maxWidth: number | undefined;
+}> = ({ size, held, maxWidth }) => {
+  useLayoutEffect(() => {
+    held.current = true;
+    return () => {
+      held.current = false;
+    };
+  }, [held]);
+
+  if (!size.current) return null;
+  const { width, height } = size.current;
+  return (
+    <View style={{ width: Math.min(width, maxWidth ?? Infinity), height }} />
+  );
+};
+
 type SlotProps = {
   viewId: string;
   handle: string;
@@ -171,6 +198,15 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
     [viewId, handle, customType],
   );
 
+  // Last size of the content; the layout of the held view does not count
+  const contentSize = useRef<Size | null>(null);
+  const held = useRef(false);
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    if (held.current) return;
+    const { width, height } = event.nativeEvent.layout;
+    contentSize.current = { width, height };
+  }, []);
+
   if (!offer) return null;
 
   // Hugs its content: no width or height, only the offered cap
@@ -191,24 +227,31 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
       nativeID={customElementSlotMarker(handle, offer.token)}
       collapsable={false}
       style={style}
+      onLayout={onLayout}
       pointerEvents={inputBlocked ? 'none' : 'auto'}
       importantForAccessibility={inputBlocked ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inputBlocked}
     >
       {Component ? (
         <SlotErrorBoundary onError={onRendererError}>
-          <Component
-            constraints={constraints}
-            id={customId}
-            type={customType}
-            payload={payload}
-            rawPayload={rawPayload}
-            strings={context.strings}
-            enabled={context.is_enabled}
-            bindings={context.bindings}
-            assets={context.assets}
-            sendMessage={sendMessage}
-          />
+          <Suspense
+            fallback={
+              <HeldContent size={contentSize} held={held} maxWidth={maxWidth} />
+            }
+          >
+            <Component
+              constraints={constraints}
+              id={customId}
+              type={customType}
+              payload={payload}
+              rawPayload={rawPayload}
+              strings={context.strings}
+              enabled={context.is_enabled}
+              bindings={context.bindings}
+              assets={context.assets}
+              sendMessage={sendMessage}
+            />
+          </Suspense>
         </SlotErrorBoundary>
       ) : null}
     </View>

@@ -1,7 +1,10 @@
 import React, {
   createRef,
+  lazy,
   Profiler,
   startTransition,
+  Suspense,
+  use,
   useEffect,
   useLayoutEffect,
   useState,
@@ -12,6 +15,7 @@ import renderer, {
   act,
   ReactTestInstance,
   ReactTestRenderer,
+  type ReactTestRendererJSON,
 } from 'react-test-renderer';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -2607,5 +2611,351 @@ describe('custom elements v1: useSlotSet', () => {
     await render(view({ customElements: {} }));
     expect(nativeIds()).toEqual([]);
     expect(views()).toBe(0);
+  });
+});
+
+describe('custom elements v1: a component that suspends', () => {
+  type Deferred<T> = {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+    reject: (error: unknown) => void;
+  };
+  const deferred = <T,>(): Deferred<T> => {
+    let resolve!: Deferred<T>['resolve'];
+    let reject!: Deferred<T>['reject'];
+    const promise = new Promise<T>((onValue, onError) => {
+      resolve = onValue;
+      reject = onError;
+    });
+    return { promise, resolve, reject };
+  };
+
+  // Content `n` waits for `loads[n]`; without an entry it renders at once
+  let loads: Record<number, Deferred<void>>;
+  let dataRenders: number;
+  let setCount: (count: number) => void;
+  const DataCard: React.FC<AdaptyCustomElementProps> = props => {
+    dataRenders += 1;
+    const [count, set] = useState(0);
+    setCount = set;
+    const load = loads[props.bindings['n'] as number];
+    if (load) use(load.promise);
+    return (
+      <View testID={`count-${count}`}>
+        <Card {...props} />
+      </View>
+    );
+  };
+
+  const inHost = (Component: React.ComponentType<AdaptyCustomElementProps>) => (
+    <Suspense fallback={<View testID="app-fallback" />}>
+      {view({ customElements: { review_card: Component, star_rating: Star } })}
+    </Suspense>
+  );
+  let starRenders: number;
+  let starUnmounts: number;
+  const Star: React.FC<AdaptyCustomElementProps> = () => {
+    starRenders += 1;
+    useEffect(() => () => void (starUnmounts += 1), []);
+    return <View testID="star" />;
+  };
+  const stars = slot({
+    handle: 'h2',
+    custom_type: 'star_rating',
+    custom_id: 'stars',
+  });
+
+  // What is on screen: toJSON() leaves hidden instances out, `root` does not
+  const visible = (): ReactTestRendererJSON[] => {
+    const walk = (
+      node: ReactTestRendererJSON | string,
+    ): ReactTestRendererJSON[] =>
+      typeof node === 'string'
+        ? []
+        : [node, ...(node.children ?? []).flatMap(walk)];
+    const json = tree!.toJSON();
+    return (Array.isArray(json) ? json : json ? [json] : []).flatMap(walk);
+  };
+  const visibleSlot = (handle = 'h1') => {
+    const found = visible().filter(node =>
+      String(node.props['nativeID']).startsWith(`${handle}:`),
+    );
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+  const expectFlowVisible = () => {
+    const nodes = visible();
+    expect(nodes.filter(n => n.type === 'AdaptyFlowView')).toHaveLength(1);
+    expect(nodes.filter(n => n.props['testID'] === 'app-fallback')).toEqual([]);
+  };
+  const expectEmpty = () => {
+    expectFlowVisible();
+    expect(visibleSlot().children).toBeNull();
+  };
+  const expectHeld = (width: number, height: number) => {
+    expectFlowVisible();
+    expect(visibleSlot().children).toEqual([
+      expect.objectContaining({
+        type: 'View',
+        props: { style: { width, height } },
+        children: null,
+      }),
+    ]);
+  };
+  const expectContent = (testID = 'count-0') => {
+    expectFlowVisible();
+    expect(visibleSlot().children).toEqual([
+      expect.objectContaining({ props: { testID } }),
+    ]);
+  };
+
+  const layout = async (width: number, height: number) => {
+    await act(async () => {
+      const onLayout = slotNodes()[0]!.props['onLayout'] as
+        | ((event: unknown) => void)
+        | undefined;
+      onLayout?.({ nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+    });
+  };
+  const show = (version: number, overrides: Partial<SlotRecordV1> = {}) =>
+    emitSet(slotSet(version, [slot(overrides)]));
+  const suspend = async (n: number, version = n) => {
+    loads[n] = deferred();
+    await show(version, content(n));
+  };
+  const resume = (n: number) => act(async () => loads[n]!.resolve());
+
+  beforeEach(() => {
+    loads = {};
+    dataRenders = 0;
+    starRenders = 0;
+    starUnmounts = 0;
+  });
+
+  it('no offer does not start a lazy loader', async () => {
+    const loader = jest.fn(
+      () => deferred<{ default: typeof DataCard }>().promise,
+    );
+    await mountWith(
+      id => slotSet(1, [slot({ offer: null })], id),
+      inHost(lazy(loader)),
+    );
+    expect(loader).not.toHaveBeenCalled();
+    expect(slotNodes()).toHaveLength(0);
+
+    await show(2, { offer: offer({ max_width: null }) });
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(nativeIds()).toEqual(['h1:7']);
+    expectEmpty();
+  });
+
+  it("a lazy component does not reach the app's fallback", async () => {
+    const load = deferred<{ default: typeof DataCard }>();
+    await mountWith(
+      id => slotSet(1, [slot()], id),
+      inHost(lazy(() => load.promise)),
+    );
+    expect(visibleSlot().props['nativeID']).toBe('h1:7');
+    expectEmpty();
+    expect(requests(SURRENDER)).toEqual([]);
+  });
+
+  it('a lazy component appears when it is loaded', async () => {
+    const load = deferred<{ default: typeof DataCard }>();
+    await mountWith(
+      id => slotSet(1, [slot()], id),
+      inHost(lazy(() => load.promise)),
+    );
+    expect(mounts).toBe(0);
+
+    await act(async () => load.resolve({ default: DataCard }));
+    expectContent();
+    expect(mounts).toBe(1);
+  });
+
+  const keepsItsSize = async () => {
+    const node = slotNodes()[0];
+    const before = [commits, dataRenders];
+    await layout(200, 112);
+    // The size is kept in a ref: a layout renders nothing
+    expect([commits, dataRenders]).toEqual(before);
+    expectContent();
+
+    await suspend(2);
+    expectHeld(200, 112);
+    expect(slotNodes()[0]).toBe(node);
+    expect(nativeIds()).toEqual(['h1:7']);
+  };
+
+  it('a component that suspends again keeps its size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await keepsItsSize();
+  });
+
+  it('the held view does not overwrite the size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    await suspend(2);
+    await layout(160, 112);
+    await show(3, { ...content(2), offer: offer({ token: 8 }) });
+    expect(nativeIds()).toEqual(['h1:8']);
+    expectHeld(200, 112);
+  });
+
+  it('a suspended slot narrows and widens without losing the content size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    await suspend(2);
+    expect(nativeIds()).toEqual(['h1:7']);
+    expectHeld(200, 112);
+
+    const steps: [number, number | null, number][] = [
+      [8, 160, 160],
+      [9, 240, 200],
+      [10, null, 200],
+    ];
+    for (const [token, max_width, width] of steps) {
+      await show(token, { ...content(2), offer: offer({ token, max_width }) });
+      expect(nativeIds()).toEqual([`h1:${token}`]);
+      expectHeld(width, 112);
+      // Native lays the held view out and reports it
+      await layout(width, 112);
+    }
+  });
+
+  it('suspends before the first layout event', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await suspend(2);
+    expectEmpty();
+
+    await resume(2);
+    expectContent();
+  });
+
+  it('resumes with a different size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    await suspend(2);
+    await resume(2);
+    expectContent();
+
+    await layout(120, 60);
+    await suspend(3);
+    expectHeld(120, 60);
+  });
+
+  it('it comes back with its state', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    expectContent('count-0');
+    await act(async () => setCount(5));
+    await suspend(2);
+    expectHeld(200, 112);
+
+    await resume(2);
+    expectContent('count-5');
+    expect(mounts).toBe(1);
+    expect(unmounts).toBe(0);
+  });
+
+  it('a component that renders nothing still collapses', async () => {
+    const Vanishing: React.FC<AdaptyCustomElementProps> = ({ bindings }) =>
+      bindings['n'] === 2 ? null : <View testID="count-0" />;
+    await mountWith(id => slotSet(1, [slot()], id), inHost(Vanishing));
+    await layout(200, 112);
+    expectContent();
+
+    await show(2, content(2));
+    expectEmpty();
+  });
+
+  describe('a rejection', () => {
+    let consoleError: jest.SpyInstance;
+    beforeEach(() => {
+      // React reports the caught error
+      consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => consoleError.mockRestore());
+
+    const surrender = { method: SURRENDER, handle: 'h1' };
+
+    it('a rejected import surrenders the slot', async () => {
+      const load = deferred<{ default: typeof DataCard }>();
+      const loader = jest.fn(() => load.promise);
+      await mountWith(id => slotSet(1, [slot()], id), inHost(lazy(loader)));
+      expect(requests(SURRENDER)).toEqual([]);
+
+      await act(async () => load.reject(new Error('import')));
+      expect(requests(SURRENDER)).toEqual([surrender]);
+      expectEmpty();
+
+      await show(2, { ...content(2), offer: offer({ token: 8 }) });
+      expect(loader).toHaveBeenCalledTimes(1);
+      expect(requests(SURRENDER)).toEqual([surrender]);
+      expectEmpty();
+    });
+
+    it('rejected data surrenders the slot', async () => {
+      await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+      await layout(200, 112);
+      await suspend(2);
+      expect(requests(SURRENDER)).toEqual([]);
+
+      await act(async () => loads[2]!.reject(new Error('data')));
+      expect(requests(SURRENDER)).toEqual([surrender]);
+      expectEmpty();
+
+      const renders = dataRenders;
+      await show(3, { ...content(3), offer: offer({ token: 8 }) });
+      expect(dataRenders).toBe(renders);
+      expect(requests(SURRENDER)).toEqual([surrender]);
+      expectEmpty();
+    });
+
+    it('the neighbour keeps running', async () => {
+      await mountWith(id => slotSet(1, [slot(), stars], id), inHost(DataCard));
+      const renders = starRenders;
+      const expectNeighbour = () => {
+        expect(visibleSlot('h2').children).toEqual([
+          expect.objectContaining({ props: { testID: 'star' } }),
+        ]);
+        expect(starRenders).toBe(renders);
+        expect(starUnmounts).toBe(0);
+      };
+
+      loads[2] = deferred();
+      await emitSet(slotSet(2, [slot(content(2)), stars]));
+      expectEmpty();
+      expectNeighbour();
+
+      await act(async () => loads[2]!.reject(new Error('data')));
+      expect(requests(SURRENDER)).toEqual([surrender]);
+      expectNeighbour();
+    });
+  });
+
+  it('a saved send works while suspended', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    const { sendMessage } = lastProps();
+    await layout(200, 112);
+    await suspend(2);
+    expectHeld(200, 112);
+
+    await expect(sendMessage({ a: 1 })).resolves.toBe(true);
+    expect(requests(SEND)).toEqual([
+      { method: SEND, handle: 'h1', payload: { a: 1 } },
+    ]);
+  });
+
+  it('StrictMode holds the size too', async () => {
+    await mountWith(
+      id => slotSet(1, [slot()], id),
+      <React.StrictMode>{inHost(DataCard)}</React.StrictMode>,
+    );
+    await keepsItsSize();
+    // The double effect run leaves the held view registered
+    await layout(160, 112);
+    await show(3, { ...content(2), offer: offer({ token: 8 }) });
+    expectHeld(200, 112);
   });
 });
