@@ -464,6 +464,11 @@ const trace = (event: CustomElementsTraceEvent): void => {
 
 // ---- store ----
 
+// THROW-AWAY timing marks of the sync-render experiment
+type CeMark = (name: string, epoch: number | null, version: number) => void;
+const ceMark: CeMark = (name, epoch, version) =>
+  (globalThis as { __ceMark?: CeMark }).__ceMark?.(name, epoch, version);
+
 // `set` is the ordering reference, `rendered` the same set without the
 // surrendered slots
 type Accepted = { viewId: string; set: SlotSetV1; rendered: SlotSetV1 };
@@ -533,7 +538,10 @@ export function useSlotSubscription(
         rendered: withoutSurrendered(set, surrendered()),
       };
       storeRef.current = entry;
+      ceMark('set_state', set.epoch, set.version);
       setAccepted(entry);
+      ceMark('set_state_end', set.epoch, set.version);
+      queueMicrotask(() => ceMark('microtask', set.epoch, set.version));
     };
 
     const fail = (problem: string) => {
@@ -651,6 +659,7 @@ export function useSlotSubscription(
     const listener = $bridge.addRawEventListener(
       FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID,
       (raw: unknown) => {
+        ceMark('js_event', null, 0);
         const event = parseJson(raw);
         if (!isObject(event) || event['subscription_id'] !== subscriptionId) {
           return;
@@ -707,6 +716,10 @@ export function useSlotSubscription(
     };
   }, [viewId, enabled]);
 
+  if (accepted) ceMark('render', accepted.set.epoch, accepted.set.version);
+  useLayoutEffect(() => {
+    if (accepted) ceMark('commit', accepted.set.epoch, accepted.set.version);
+  }, [accepted]);
   return enabled && accepted?.viewId === viewId ? accepted.rendered : null;
 }
 
