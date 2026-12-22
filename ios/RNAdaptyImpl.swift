@@ -33,18 +33,22 @@ public final class RNAdaptyImpl: NSObject {
         }
         RNAdaptyImpl.pendingLock.unlock()
 
-        Task { @MainActor in
-            let assetResolver: (String) -> URL? = { @MainActor assetId in
-                return Bundle.main.url(forResource: assetId, withExtension: nil)
-            }
-            if #available(iOS 15.0, *) {
-                AdaptyPlugin.register(createPaywallView: assetResolver)
-            }
-            AdaptyPlugin.register(setFallbackRequests: assetResolver)
+        // The queue of the ordered requests: registered before the first of them, and an
+        // older module cannot register after a newer one
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let assetResolver: (String) -> URL? = { @MainActor assetId in
+                    return Bundle.main.url(forResource: assetId, withExtension: nil)
+                }
+                if #available(iOS 15.0, *) {
+                    AdaptyPlugin.register(createPaywallView: assetResolver)
+                }
+                AdaptyPlugin.register(setFallbackRequests: assetResolver)
 
-            AdaptyPlugin.register(eventHandler: SwiftAdaptyPluginEventHandler { [weak self] event in
-                self?.handlePluginEvent(event)
-            })
+                AdaptyPlugin.register(eventHandler: SwiftAdaptyPluginEventHandler { [weak self] event in
+                    self?.handlePluginEvent(event)
+                })
+            }
         }
     }
 

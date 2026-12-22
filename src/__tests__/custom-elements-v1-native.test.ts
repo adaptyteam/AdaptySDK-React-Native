@@ -289,13 +289,15 @@ describe('ios v1 wiring', () => {
     expect(adapter).not.toContain('SlotWire');
   });
 
-  // Queued on main before the first request of JS, so a list lost earlier is covered by its reply
-  it('schedules the registration of the event handler in the module initialiser', () => {
+  // The queue of the ordered requests: before the first request of JS, so a list
+  // lost earlier is covered by its reply, and never past a newer module
+  it('registers the event handler in the module initialiser, on the queue of the requests', () => {
     const init =
       impl.match(/public init\(sendEvent:[\s\S]*?\n {4}\}\n/)?.[0] ?? '';
     expect(init).toMatch(
-      /Task \{ @MainActor in[\s\S]*AdaptyPlugin\.register\(eventHandler:/,
+      /DispatchQueue\.main\.async \{\s*MainActor\.assumeIsolated \{[\s\S]*AdaptyPlugin\.register\(eventHandler:/,
     );
+    expect(init).not.toMatch(/\bTask\b/);
   });
 
   it('orders the DEBUG trace latch call on the same main queue hop', () => {
