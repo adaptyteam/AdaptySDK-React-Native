@@ -304,12 +304,10 @@ const fixtureSet = (name: string, viewId = hostViewId()): SlotSetV1 => ({
   view_id: viewId,
 });
 
-// A malformed fixture must also be newer than the mounted 3, else it is
-// only stale; an out-of-range version (counter overflow) is the malformation
+// A malformed fixture must also be newer than the mounted 3, else it is only
+// stale
 const newerThanMounted = (set: SlotSetV1): SlotSetV1 =>
-  Number.isSafeInteger(set.version) && set.version <= 3
-    ? { ...set, version: 99 }
-    : set;
+  set.version <= 3 ? { ...set, version: 99 } : set;
 
 const lastGet = () => gets[gets.length - 1]!;
 
@@ -574,7 +572,6 @@ describe('custom elements v1: snapshot store', () => {
     it.each([
       'event-duplicate-handle.invalid',
       'event-bad-handle-charset.invalid',
-      'event-counter-overflow.invalid',
     ])('%s', async name => {
       const warn = jest.spyOn(Log, 'warn');
       try {
@@ -599,6 +596,9 @@ describe('custom elements v1: snapshot store', () => {
         // The last valid set stays the ordering reference
         await emitSet(slotSet(2, [slot({ handle: 'h2' })]));
         expect(nativeIds()).toEqual([]);
+        // ...so a version between it and the malformed one still applies
+        await emitSet(slotSet(4, [slot({ handle: 'h3' })]));
+        expect(nativeIds()).toEqual(['h3:7']);
       } finally {
         warn.mockRestore();
       }
@@ -2008,15 +2008,17 @@ describe('custom elements v1: store lifecycle', () => {
     await act(async () => {
       other = renderer.create(view({ flow: flowB() }));
     });
-    expect(listenerCount(EVENT)).toBe(1);
-    expect(views()).toBe(2);
+    try {
+      expect(listenerCount(EVENT)).toBe(1);
+      expect(views()).toBe(2);
 
-    await unmount();
-    expect(views()).toBe(1);
-    await emitSet(fixtureSet('event-first-offer', gets[1]!.viewId));
-    expect(nativeIds(other.root)).toEqual(['h1:7']);
-
-    await act(async () => other.unmount());
+      await unmount();
+      expect(views()).toBe(1);
+      await emitSet(fixtureSet('event-first-offer', gets[1]!.viewId));
+      expect(nativeIds(other.root)).toEqual(['h1:7']);
+    } finally {
+      await act(async () => other.unmount());
+    }
     expect(views()).toBe(0);
   });
 
@@ -2357,6 +2359,71 @@ describe('custom elements v1: order and ownership', () => {
     await emitSet(unreadable());
     expect(gets).toHaveLength(3);
     expect(requests(SURRENDER)).toEqual([]);
+  });
+
+  it('an out-of-range version is unreadable: the slots stay, one request', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet(fixtureSet('event-counter-overflow.invalid'));
+    await emitSet(fixtureSet('event-counter-overflow.invalid'));
+    expect(nativeIds()).toEqual(['h1:7']);
+    expect(unmounts).toBe(0);
+    expect(requests(SURRENDER)).toEqual([]);
+    expect(gets).toHaveLength(2);
+  });
+
+  describe('one recovery at a time', () => {
+    const unreadable = () => ({ ...slotSet(4, [slot()]), version: 'x' });
+    // The recovery is gets[1]
+    const startRecovery = async () => {
+      await mountWith(id => fixtureSet('event-first-offer', id));
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(2);
+    };
+
+    it('a readable list does not allow a second request while the first runs', async () => {
+      await startRecovery();
+      await emitSet(slotSet(4, [slot()]));
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(2);
+
+      // Settled, and a readable list came meanwhile
+      await reply(1, slotSet(5, [slot()]));
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(3);
+    });
+
+    it('an unreadable reply after a readable event starts nothing itself', async () => {
+      await startRecovery();
+      await emitSet(slotSet(4, [slot()]));
+      await reply(1, unreadable());
+      expect(gets).toHaveLength(2);
+
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(3);
+    });
+
+    it('a rejected request counts as settled, but still waits for a readable list', async () => {
+      await startRecovery();
+      await act(async () => gets[1]!.reject(new Error('native')));
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(2);
+
+      await emitSet(slotSet(4, [slot()]));
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(3);
+    });
+
+    it('a rejected request after a readable event allows the next one', async () => {
+      await startRecovery();
+      await emitSet(slotSet(4, [slot()]));
+      await act(async () => gets[1]!.reject(new Error('native')));
+      expect(gets).toHaveLength(2);
+
+      await emitSet(unreadable());
+      expect(gets).toHaveLength(3);
+      expect(nativeIds()).toEqual(['h1:7']);
+      expect(requests(SURRENDER)).toEqual([]);
+    });
   });
 
   it('a list during a suspended host transition renders and leaves the transition pending', async () => {

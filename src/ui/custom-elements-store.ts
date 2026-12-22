@@ -107,17 +107,12 @@ const recordProblem = (record: unknown): string | null => {
 
 /**
  * Order key of a list of `viewId`, `null` when it cannot be read. A version
- * past the counter range still orders (it is provably newer); the full
- * validation rejects it.
+ * out of the counter range is not one of the contract and proves nothing.
  */
 const readVersion = (raw: unknown, viewId: string): number | null => {
   if (!isObject(raw) || raw['view_id'] !== viewId) return null;
   const { version } = raw;
-  return typeof version === 'number' &&
-    Number.isInteger(version) &&
-    version >= 0
-    ? version
-    : null;
+  return isCounter(version) ? version : null;
 };
 
 /**
@@ -261,8 +256,10 @@ type Entry = {
   rendered: SlotSetV1 | null;
   /** Handles given up because of a malformed list; final */
   surrendered: Set<string>;
-  /** A list was asked for after an unreadable one, and no readable one came */
-  recovering: boolean;
+  /** The request caused by an unreadable list has not settled */
+  recoveryInFlight: boolean;
+  /** No readable list came since that request started */
+  awaitingReadable: boolean;
   onChange: (() => void) | null;
 };
 
@@ -302,14 +299,16 @@ const receiveMalformed = (entry: Entry, problem: string): void => {
   publish(entry, accepted);
 };
 
-// Nothing proves an unreadable list newer, so the slots stay. One recovery at
-// a time, until a readable list comes: an unreadable reply cannot loop
+// Nothing proves an unreadable list newer, so the slots stay. The next recovery
+// needs the previous one settled and a readable list since: its own unreadable
+// reply cannot loop
 const receiveUnreadable = (
   entry: Entry,
   raw: unknown,
   delivery: 'reply' | 'event',
 ): void => {
-  const { viewId, recovering } = entry;
+  const { viewId } = entry;
+  const recovering = entry.recoveryInFlight || entry.awaitingReadable;
   const parsed = parseSlotSet(raw, viewId);
   const problem = typeof parsed === 'string' ? parsed : 'invalid version';
   Log.warn(
@@ -326,8 +325,11 @@ const receiveUnreadable = (
     problem: `unreadable: ${problem}`,
   });
   if (recovering) return;
-  entry.recovering = true;
-  requestList(viewId);
+  entry.recoveryInFlight = true;
+  entry.awaitingReadable = true;
+  void requestList(viewId).finally(() => {
+    entry.recoveryInFlight = false;
+  });
 };
 
 const receive = (
@@ -341,7 +343,7 @@ const receive = (
     receiveUnreadable(entry, raw, delivery);
     return;
   }
-  entry.recovering = false;
+  entry.awaitingReadable = false;
   const traced = { type: 'delivery', viewId, delivery } as const;
   // Order before content: an old malformed list never surrenders a slot
   if (accepted && version <= accepted.version) {
@@ -370,13 +372,14 @@ const onChanged = (raw: unknown): void => {
   if (entry) receive(entry, list, 'event');
 };
 
-// The reply belongs to the entry that asked, whatever it contains
-function requestList(viewId: string): void {
+// The reply belongs to the entry that asked, whatever it contains. Resolves
+// after the reply was handled, also when the call failed
+async function requestList(viewId: string): Promise<void> {
   const entry = entries.get(viewId);
   if (!entry) return;
   const live = () => entries.get(viewId) === entry;
   const body: GetCustomElementsRequest = { method: GET, view_id: viewId };
-  void call(GET, body).then(
+  await call(GET, body).then(
     list => {
       if (live()) receive(entry, list, 'reply');
     },
@@ -406,7 +409,8 @@ export const slotStore = {
       accepted: null,
       rendered: null,
       surrendered: new Set(),
-      recovering: false,
+      recoveryInFlight: false,
+      awaitingReadable: false,
       onChange: null,
     };
     entries.set(viewId, entry);
@@ -466,10 +470,10 @@ export function useSlotSet(viewId: string, enabled: boolean): SlotSetV1 | null {
   useEffect(() => {
     if (!enabled) return undefined;
     setList(slotStore.read(viewId));
-    requestList(viewId);
+    void requestList(viewId);
     // Absent in some test environments
     const foreground = AppState?.addEventListener?.('change', status => {
-      if (status === 'active') requestList(viewId);
+      if (status === 'active') void requestList(viewId);
     });
     return () => foreground?.remove();
   }, [viewId, enabled]);
@@ -532,7 +536,7 @@ export function setCustomElementsTraceObserver(
 export function refreshCustomElements(): number {
   if (!__DEV__) return 0;
   const viewIds = [...entries.keys()];
-  viewIds.forEach(requestList);
+  viewIds.forEach(viewId => void requestList(viewId));
   return viewIds.length;
 }
 
