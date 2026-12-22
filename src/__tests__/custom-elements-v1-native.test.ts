@@ -204,7 +204,7 @@ describe('ios v1 wiring', () => {
     expect(wrapper).toMatch(/deinit[\s\S]*session\?\.close\(\)/);
   });
 
-  it('keeps RN-to-attachment order: one main hop, synchronous decode and enqueue, no per-call Task', () => {
+  it('keeps RN-to-attachment order: one main hop, synchronous decode and dispatch, no per-call Task', () => {
     const handle =
       impl.match(/public func handle\([\s\S]*?\n {4}\}\n/)?.[0] ?? '';
     const from = handle.indexOf('orderedMethods');
@@ -239,7 +239,7 @@ describe('ios v1 wiring', () => {
     expect(debug).not.toMatch(/\bTask\b/);
   });
 
-  it('leaves physical removal of a slot child to the lease adapter', () => {
+  it('leaves physical removal of a slot child to the adapter', () => {
     const unmount =
       component.match(/unmountChildComponentView[\s\S]*?\n\}/)?.[0] ?? '';
     expect(unmount).toContain('unmountCustomElementChild:childComponentView');

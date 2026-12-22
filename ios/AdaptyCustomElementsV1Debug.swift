@@ -8,8 +8,9 @@ import UIKit
 // Commands (`view_id` limits a latch to one view, `epoch` a bind latch to one epoch; absent matches all):
 // - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
 // - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
-//   Fabric removes while held stays queued: its release reports `child_removed` without a bind. A gone or
-//   closed host probes native with the old key and a fresh view (expected `rejected`)
+//   Fabric removes while held stays queued: its release reports `child_removed` without a bind. Once the
+//   session has ended (host gone or closed included), release probes native with the old key and a fresh
+//   view (expected `rejected`)
 // - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
 // - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
 // - replace_host {view_id}: a new host incarnation under the same view id; its session ends the old one
@@ -188,8 +189,9 @@ enum AdaptyCustomElementsV1Debug {
         return held.map { entry in
             let host = entry.host
             let outcome: String
-            if let host, !host.isClosed {
-                // Fabric may already reuse a removed child: it is never bound
+            if let host, !host.isClosed, entry.session.isOpen {
+                // Fabric may already reuse a removed child: it is never bound. No probe either: a probe
+                // of a live session could displace a live binding
                 outcome = entry.removed ? "child_removed" : host.bindReleased(entry.child, marker: entry.marker)
             } else {
                 outcome = probe(entry)

@@ -62,11 +62,9 @@ export interface AdaptyCustomElementProps {
    * The message is serialised as JSON: `NaN` and `±Infinity` become `null`.
    *
    * Resolves `true` when the SDK context of the slot took the message; the
-   * SDK may still drop it. Resolves `false` after the slot mount ended or
-   * on any failure.
-   *
-   * A send does not wait for the native bind; it resolves `false` when the
-   * element is disabled or its slot has ended.
+   * SDK may still drop it. A send does not wait for the native bind.
+   * Resolves `false` when the element is disabled, after the slot or its
+   * mount has ended, or on any failure.
    *
    * The callback belongs to the slot mount: it survives a same-key component
    * swap. Mount effects may send, also after `<Activity>` show and in both

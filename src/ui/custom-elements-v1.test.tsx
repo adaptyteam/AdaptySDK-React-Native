@@ -1071,6 +1071,34 @@ describe('custom elements v1: structure sharing', () => {
     expect(mounts).toBe(1);
   });
 
+  it.each([{ max_width: 180 }, { direction: 'rtl' as const }])(
+    'replaces the offer on %o under the same token',
+    change => {
+      const prev = parsed(prevSet());
+      const next = mergeSlotSet(
+        prev,
+        parsed(
+          slotSet(
+            1,
+            2,
+            [
+              slot({ offer: offer(change) }),
+              slot({ handle: 'h2', custom_id: 'q' }),
+            ],
+            'v1',
+          ),
+        ),
+      );
+      expect(next.slots[0]!.offer).not.toBe(prev.slots[0]!.offer);
+      expect(next.slots[0]!.offer).toEqual({
+        ...prev.slots[0]!.offer,
+        ...change,
+      });
+      expect(next.slots[0]!.context).toBe(prev.slots[0]!.context);
+      expect(next.slots[1]).toBe(prev.slots[1]);
+    },
+  );
+
   it('does not share records across epochs with the same handle', () => {
     const prev = parsed(prevSet());
     const next = mergeSlotSet(prev, parsed({ ...prevSet(), epoch: 2 }));

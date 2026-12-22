@@ -6,7 +6,6 @@ package com.adapty.react
 import android.util.Log
 import android.view.Choreographer
 import android.view.View
-import android.view.ViewGroup
 import com.adapty.internal.crossplatform.ui.CrossplatformUiHelper
 import com.adapty.internal.crossplatform.ui.Dependencies.safeInject
 import com.adapty.internal.crossplatform.ui.PluginElementSession

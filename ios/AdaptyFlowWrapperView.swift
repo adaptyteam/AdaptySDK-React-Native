@@ -130,7 +130,7 @@ public final class AdaptyFlowWrapperView: UIView {
     #if DEBUG
     // MARK: - Slot conformance trace (debug builds only)
 
-    /// Earlier incarnations kept open by `debugReplaceHost()` until `debugCloseRetired()`
+    /// Host objects replaced by `debugReplaceHost()` (their sessions have ended), until `debugCloseRetired()`
     private var debugRetired: [AdaptyCustomElementsV1Host] = []
 
     var debugHasHost: Bool { v1Host != nil && !isDisposed }

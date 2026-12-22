@@ -221,13 +221,29 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
     expect(source).toContain('"view_id"');
   });
 
-  it('probes with a fresh view, only for a gone or closed host', () => {
+  it('probes with a fresh view, never with the held child', () => {
     expect(source).toContain('"child_removed"');
     expect(source).toMatch(/session\.bind\([^\n]*(UIView\(\)|View\()/);
     expect(source).not.toMatch(
       /session\.bind\([^\n]*entry\.child(?!\.context)/,
     );
     expect(source).not.toMatch(/entry\.removed \|\|/);
+  });
+
+  // A removed child of an ended session is probed too; `child_removed` is for a live one only
+  it('probes native once the held session has ended', () => {
+    const rule =
+      file === IOS_DEBUG
+        ? /if let host, !host\.isClosed, entry\.session\.isOpen \{\s+outcome = entry\.removed \? "child_removed" : host\.bindReleased\([^\n]*\s+\} else \{\s+outcome = probe\(entry\)/
+        : /host == null \|\| host\.isClosed \|\| !entry\.session\.isOpen -> probe\(entry\)\s+entry\.removed -> "child_removed"/;
+    expect(source).toMatch(rule);
+    for (const field of [
+      '"child_removed"',
+      '"host_closed"',
+      '"session_open"',
+    ]) {
+      expect(source).toContain(field);
+    }
   });
 
   it('clears everything held when the runtime closes, without replaying it', () => {

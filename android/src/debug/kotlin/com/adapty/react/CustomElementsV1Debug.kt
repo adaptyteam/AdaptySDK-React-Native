@@ -27,8 +27,9 @@ import java.util.WeakHashMap
  * Commands (`view_id` limits a latch to one view; absent matches every view):
  * - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
  * - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
- *   Fabric removes while held stays queued: its release reports `child_removed` without a bind. A gone or
- *   closed host probes native with the old key and a fresh view (expected `rejected`)
+ *   Fabric removes while held stays queued: its release reports `child_removed` without a bind. Once the
+ *   session has ended (host gone or closed included), release probes native with the old key and a fresh
+ *   view (expected `rejected`)
  * - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
  * - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
  * - replace_host {view_id}: a new host incarnation under the same view id; its session ends the old one
@@ -254,8 +255,9 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         held.forEach { entry ->
             val host = entry.host.get()
             val outcome = when {
-                host == null || host.isClosed -> probe(entry)
-                // Fabric may already reuse a removed child: it is never bound
+                host == null || host.isClosed || !entry.session.isOpen -> probe(entry)
+                // Fabric may already reuse a removed child: it is never bound. No probe either: a probe
+                // of a live session could displace a live binding
                 entry.removed -> "child_removed"
                 host.isBound(entry.child) -> "already_bound"
                 host.bind(entry.child, entry.marker) -> "bound"
