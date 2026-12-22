@@ -189,6 +189,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
             "drop_snapshots" -> snapshotDrop = Latch(viewId, count)
             "replace_host" -> {
                 val replaced = viewId?.let(::replaceHost) ?: return error("no custom element host for view_id $viewId")
+                if (replaced.isNull("host")) return error("replace_host: the setup opened no new host for view_id $viewId")
                 result.put("replaced", replaced)
                 send("v1_debug_host_replaced", replaced)
             }
@@ -224,16 +225,17 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         val setup = state.applied ?: return null
         val session = state.session ?: return null
         val host = state.v1 ?: return null
-        // A failed replacement leaves the host, its session and its observer in place
-        if (!manager.canSetUp(view)) return null
-        // The new session ends this one at once; the host objects are kept for the late close of
-        // close_retired
-        state.stopObserving?.invoke()
-        state.stopObserving = null
+        // Out of the state, so the setup does not close them: the new session ends this one at once,
+        // the host objects are kept for the late close of close_retired
         state.session = null
         state.v1 = null
+        if (!manager.applySetup(view, state, setup)) {
+            // Nothing was applied: the host, its session and its observer stay
+            state.session = session
+            state.v1 = host
+            return null
+        }
         retired.getOrPut(view) { mutableListOf() } += Retired(session, host)
-        manager.applySetup(view, state, setup)
         return JSONObject()
             .put("view_id", viewId)
             .put("retired_host", host.hostId)

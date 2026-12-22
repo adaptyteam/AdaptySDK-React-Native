@@ -224,10 +224,6 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
     /** A new setup of [view]; the debug trace latches re-run it to replace a host under its view id */
     internal fun applySetup(view: FlowView, state: ViewState, setup: Setup): Boolean = setupView(view, state, setup)
 
-    /** The prerequisites of [setupView]; `false`: it would apply nothing */
-    internal fun canSetUp(view: FlowView): Boolean =
-        (view.context as? ThemedReactContext)?.currentActivity is ViewModelStoreOwner && flowUiManager != null
-
     /** Returns false when nothing was applied; the setup then stays pending */
     private fun setupView(view: FlowView, state: ViewState, setup: Setup): Boolean {
         val reactContext = view.context as? ThemedReactContext ?: return false

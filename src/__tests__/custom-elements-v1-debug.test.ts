@@ -296,21 +296,31 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
 });
 
 describe('replace_host', () => {
-  it('checks the setup prerequisites before it retires the host on Android', () => {
+  it('retires the Android host only after a successful setup', () => {
+    const debug = code(read(KOTLIN_DEBUG));
     const replace =
-      code(read(KOTLIN_DEBUG)).match(
-        /private fun replaceHost\([\s\S]*?\n {4}\}/,
+      debug.match(/private fun replaceHost\([\s\S]*?\n {4}\}/)?.[0] ?? '';
+    // The pair leaves the state so that the setup does not close it; a failed setup puts it back
+    expect(replace).toMatch(
+      /state\.session = null\s+state\.v1 = null\s+if \(!manager\.applySetup\(view, state, setup\)\) \{\s+state\.session = session\s+state\.v1 = host\s+return null\s+\}\s+retired\.getOrPut\(view\) \{ mutableListOf\(\) \} \+= Retired\(session, host\)/,
+    );
+    // The setup stops the observer itself, once nothing can fail
+    expect(replace).not.toContain('stopObserving');
+    expect(debug).toMatch(
+      /if \(replaced\.isNull\("host"\)\) return error\([\s\S]*?result\.put\("replaced", replaced\)/,
+    );
+  });
+
+  it('relies on an Android setup that fails before it touches the state', () => {
+    const setup =
+      code(read(`${KOTLIN}/AdaptyFlowViewManager.kt`)).match(
+        /private fun setupView\([\s\S]*?\n {4}\}/,
       )?.[0] ?? '';
-    const order = [
-      'if (!manager.canSetUp(view)) return null',
-      'state.stopObserving?.invoke()',
-      'state.v1 = null',
-      'manager.applySetup(',
-    ].map(call => replace.indexOf(call));
-    expect(order.every(index => index >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(code(read(`${KOTLIN}/AdaptyFlowViewManager.kt`))).toMatch(
-      /fun canSetUp\(view: FlowView\): Boolean =\s+\(view\.context as\? ThemedReactContext\)\?\.currentActivity is ViewModelStoreOwner && flowUiManager != null/,
+    const firstChange = setup.indexOf('state.token?.close()');
+    expect(firstChange).toBeGreaterThan(setup.lastIndexOf('return false'));
+    expect(setup.slice(0, firstChange)).not.toContain('state.');
+    expect(setup.indexOf('state.stopObserving?.invoke()')).toBeGreaterThan(
+      firstChange,
     );
   });
 
