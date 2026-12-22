@@ -50,8 +50,7 @@ const KNOWN_UNCOVERED = new Set([
 // fixtures of @adapty/core drive those tests.
 const RAW_RPC_TEST_FILE = path.join(__dirname, '../src/ui/custom-elements-v1.test.tsx');
 const RAW_RPC_COVERED_BY_HOOK_TESTS = new Set([
-  'adapty_ui_subscribe_custom_elements',
-  'adapty_ui_unsubscribe_custom_elements',
+  'adapty_ui_get_custom_elements',
   'adapty_ui_send_custom_element_message',
   'adapty_ui_surrender_custom_element',
 ]);

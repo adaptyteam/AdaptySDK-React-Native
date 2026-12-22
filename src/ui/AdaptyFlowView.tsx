@@ -1,7 +1,6 @@
 import React, {
   forwardRef,
   memo,
-  useId,
   useImperativeHandle,
   useMemo,
   useState,
@@ -10,7 +9,7 @@ import { ViewProps, type ViewStyle } from 'react-native';
 import { getFlowCustomLocalizationResolver } from '@adapty/core';
 import { AdaptyFlow } from '@/types';
 import { coderFactory } from '@/coders/factory';
-import { shouldEnableMock } from '@/utils';
+import { generateId, shouldEnableMock } from '@/utils';
 import {
   AdaptyFlowMessage,
   CreateFlowViewParamsInput,
@@ -24,8 +23,8 @@ import type { AdaptyCustomElements } from './custom-elements-types';
 import {
   CustomElementSlotsV1,
   customElementsProtocol,
-  useSlotSubscription,
 } from './custom-elements-v1';
+import { useSlotSet } from './custom-elements-store';
 import { sendAppMessageRequest } from './send-app-message';
 import { useFlowLocalizationResolverId } from './use-flow-localization-resolver';
 
@@ -183,7 +182,9 @@ const AdaptyFlowViewComponent = (
   }: AdaptyFlowViewProps,
   ref: React.ForwardedRef<AdaptyFlowViewRef>,
 ) => {
-  const reactId = useId();
+  // Not useId, which starts over after a JS reload: native may still hold the
+  // view of the old runtime
+  const [mountId] = useState(generateId);
 
   // Tracked by value, so an inline params object doesn't re-encode
   const paramsKey = JSON.stringify(params);
@@ -222,12 +223,12 @@ const AdaptyFlowViewComponent = (
   const [configuration, setConfiguration] = useState(() => ({
     key: configKey,
     seq: 0,
-    id: `${flow.id}_${reactId}:0`,
+    id: `${flow.id}_${mountId}:0`,
   }));
   let viewId = configuration.id;
   if (configuration.key !== configKey) {
     const seq = configuration.seq + 1;
-    viewId = `${flow.id}_${reactId}:${seq}`;
+    viewId = `${flow.id}_${mountId}:${seq}`;
     setConfiguration({ key: configKey, seq, id: viewId });
   }
 
@@ -269,7 +270,7 @@ const AdaptyFlowViewComponent = (
   // RN custom elements need wire v1 (read once per runtime). Without it
   // (Paper, mock, old binary) the flow is ordinary: no types, no session
   const v1 = customElementTypes !== undefined && customElementsProtocol() === 1;
-  const slotSet = useSlotSubscription(viewId, v1);
+  const slotSet = useSlotSet(viewId, v1);
 
   if (!v1) {
     // Ordinary flow, as on dev: caller children are forwarded through rest
@@ -287,7 +288,7 @@ const AdaptyFlowViewComponent = (
   // other children, so caller children are not rendered here
   const { children: _children, ...hostProps } = rest;
 
-  // Host in the first commit: slots follow the native snapshots
+  // Host in the first commit: slots follow the native lists
   return (
     <NativeAdaptyFlowView
       {...hostProps}

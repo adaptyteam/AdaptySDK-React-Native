@@ -86,14 +86,12 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
     );
     const first = hostProps().customElementTypes;
     expect(first).toEqual(['a', 'b']);
-    expect(mockHandle).toHaveBeenCalledWith(
-      'adapty_ui_subscribe_custom_elements',
-      {
-        args: expect.stringContaining(
-          JSON.stringify({ view_id: hostProps().viewId }).slice(1, -1),
-        ),
-      },
-    );
+    expect(mockHandle).toHaveBeenCalledWith('adapty_ui_get_custom_elements', {
+      args: JSON.stringify({
+        method: 'adapty_ui_get_custom_elements',
+        view_id: hostProps().viewId,
+      }),
+    });
 
     await render(
       <AdaptyFlowView
@@ -190,12 +188,12 @@ describe('AdaptyFlowView custom elements and configuration identity', () => {
     expect(new Set([idA, idB, idA2]).size).toBe(3);
     expect(hostB).not.toBe(hostA);
     expect(host()).not.toBe(hostB);
-    // `${flow.id}_${reactId}:${seq}`: seq keeps growing across flows
-    const reactId = idA.replace(/^a_/, '').replace(/:0$/, '');
+    // `${flow.id}_${mountId}:${seq}`: seq keeps growing across flows
+    const mountId = idA.replace(/^a_/, '').replace(/:0$/, '');
     expect([idA, idB, idA2]).toEqual([
-      `a_${reactId}:0`,
-      `b_${reactId}:1`,
-      `a_${reactId}:2`,
+      `a_${mountId}:0`,
+      `b_${mountId}:1`,
+      `a_${mountId}:2`,
     ]);
   });
 

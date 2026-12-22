@@ -1,4 +1,12 @@
-import React, { createRef, Profiler, useEffect, useLayoutEffect } from 'react';
+import React, {
+  createRef,
+  Profiler,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useTransition,
+} from 'react';
 import { TurboModuleRegistry, View } from 'react-native';
 import renderer, {
   act,
@@ -36,16 +44,20 @@ jest.mock('@/coders/factory', () => ({
   },
 }));
 
-jest.mock('@/utils', () => ({
-  ...jest.requireActual('@/utils'),
-  shouldEnableMock: () => false,
-}));
+jest.mock('@/utils', () => {
+  const actual = jest.requireActual<typeof import('@/utils')>('@/utils');
+  return {
+    ...actual,
+    generateId: jest.fn(actual.generateId),
+    shouldEnableMock: () => false,
+  };
+});
 
 // Same marker format as the real module (pinned in native-components.test.ts)
 jest.mock('./native-components', () => ({
   AdaptyFlowViewHost: 'AdaptyFlowView',
-  customElementSlotMarker: (epoch: number, handle: string, token: number) =>
-    `${epoch}:${handle}:${token}`,
+  customElementSlotMarker: (handle: string, token: number) =>
+    `${handle}:${token}`,
 }));
 
 type Listener = (data: unknown) => void;
@@ -81,24 +93,26 @@ jest.mock('@/bridge', () => {
 });
 
 import { $bridge } from '@/bridge';
+import { generateId } from '@/utils';
 import { AdaptyFlowView, type AdaptyFlowViewRef } from './AdaptyFlowView';
 import {
-  compareSlotSets,
   customElementsProtocol,
-  mergeSlotSet,
-  parseSlotSet,
-  resetCustomElementsProtocol,
   customElementsTraceState,
-  resubscribeCustomElements,
+  refreshCustomElements,
+  resetCustomElementsProtocol,
   setCustomElementsTraceObserver,
-  slotKeyV1,
   type CustomElementsTraceDelivery,
   type CustomElementsTraceEvent,
 } from './custom-elements-v1';
+import {
+  mergeSlotSet,
+  parseSlotSet,
+  resetSlotStore,
+  slotStore,
+} from './custom-elements-store';
 
 const EVENT = FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID;
-const SUBSCRIBE = 'adapty_ui_subscribe_custom_elements';
-const UNSUBSCRIBE = 'adapty_ui_unsubscribe_custom_elements';
+const GET = 'adapty_ui_get_custom_elements';
 const SEND = 'adapty_ui_send_custom_element_message';
 const SURRENDER = 'adapty_ui_surrender_custom_element';
 
@@ -117,14 +131,13 @@ type RpcFixture = {
 
 // ---- fake native module ----
 
-type PendingSubscribe = {
+type PendingGet = {
   viewId: string;
-  subscriptionId: string;
   resolve: (raw: string) => void;
   reject: (error: unknown) => void;
 };
 
-let subscribes: PendingSubscribe[];
+let gets: PendingGet[];
 let constants: Record<string, unknown>;
 let sendResponse: () => Promise<string>;
 const mockGetConstants = jest.fn(() => constants);
@@ -133,17 +146,14 @@ const mockHandle = jest.fn(
     const args = JSON.parse(params.args) as Record<string, unknown>;
     mockLog.push(`handle:${method}`);
     switch (method) {
-      case SUBSCRIBE:
+      case GET:
         return new Promise((resolve, reject) => {
-          subscribes.push({
+          gets.push({
             viewId: args['view_id'] as string,
-            subscriptionId: args['subscription_id'] as string,
             resolve,
             reject,
           });
         });
-      case UNSUBSCRIBE:
-        return Promise.resolve(JSON.stringify({ success: true }));
       case SEND:
         return sendResponse();
       case SURRENDER:
@@ -159,6 +169,15 @@ const requests = (method: string) =>
   mockHandle.mock.calls
     .filter(([name]) => name === method)
     .map(([, params]) => JSON.parse(params.args) as Record<string, unknown>);
+
+// Absent from the `react-native` mock; the module object itself, because an
+// `import *` namespace is a copy
+const RN = jest.requireMock<{ AppState?: unknown }>('react-native');
+const appStateListeners = new Set<(status: string) => void>();
+const appState = (status: string) =>
+  act(async () => appStateListeners.forEach(cb => cb(status)));
+
+const views = () => customElementsTraceState()!.views;
 
 // ---- rendering ----
 
@@ -182,27 +201,43 @@ const Card: React.FC<AdaptyCustomElementProps> = props => {
 };
 const CARDS: AdaptyCustomElements = { review_card: Card };
 
+// `bindings.n` of every run of an effect without dependencies
+let seen: unknown[];
+const Recorder: React.FC<AdaptyCustomElementProps> = ({ bindings }) => {
+  useEffect(() => {
+    seen.push(bindings['n']);
+  });
+  return <View />;
+};
+
 let tree: ReactTestRenderer | undefined;
 let commits: number;
+let onCommit: () => void;
 
+const profile = (child: React.ReactNode) => (
+  <Profiler
+    id="flow"
+    onRender={() => {
+      commits += 1;
+      onCommit();
+    }}
+  >
+    {child}
+  </Profiler>
+);
 // StrictMode stays the root: the test renderer double-invokes effects only then
-const render = async (element: React.ReactElement) => {
-  const profile = (child: React.ReactNode) => (
-    <Profiler id="flow" onRender={() => (commits += 1)}>
-      {child}
-    </Profiler>
+const profiled = (element: React.ReactElement) =>
+  element.type === React.StrictMode ? (
+    <React.StrictMode>
+      {profile((element.props as { children: React.ReactNode }).children)}
+    </React.StrictMode>
+  ) : (
+    profile(element)
   );
-  const profiled =
-    element.type === React.StrictMode ? (
-      <React.StrictMode>
-        {profile((element.props as { children: React.ReactNode }).children)}
-      </React.StrictMode>
-    ) : (
-      profile(element)
-    );
+const render = async (element: React.ReactElement) => {
   await act(async () => {
-    if (tree) tree.update(profiled);
-    else tree = renderer.create(profiled);
+    if (tree) tree.update(profiled(element));
+    else tree = renderer.create(profiled(element));
   });
 };
 
@@ -216,6 +251,15 @@ const view = (
     {...props}
   />
 );
+
+const activity = (
+  mode: 'visible' | 'hidden',
+  child: React.ReactNode = view(),
+) => <React.Activity mode={mode}>{child}</React.Activity>;
+const unmount = async () => {
+  await act(async () => tree!.unmount());
+  tree = undefined;
+};
 
 const hosts = () => tree!.root.findAllByType('AdaptyFlowView' as never);
 const hostProps = (index = 0) =>
@@ -246,64 +290,66 @@ const offer = (overrides: Partial<SlotOfferV1> = {}): SlotOfferV1 => ({
   ...overrides,
 });
 const slotSet = (
-  epoch: number | null,
   version: number,
   slots: SlotRecordV1[],
   viewId = hostViewId(),
-): SlotSetV1 => ({ view_id: viewId, epoch, version, slots });
+): SlotSetV1 => ({ view_id: viewId, version, slots });
+const content = (n: number): Partial<SlotRecordV1> => ({
+  content_version: n,
+  context: { ...baseSlot().context, bindings: { n } },
+});
 // Fixture snapshot addressed to the mounted view
 const fixtureSet = (name: string, viewId = hostViewId()): SlotSetV1 => ({
   ...fixture<EventFixture>(name).snapshot,
   view_id: viewId,
 });
 
-// A malformed fixture must also be newer than the mounted (1, 3), else it is
+// A malformed fixture must also be newer than the mounted 3, else it is
 // only stale; an out-of-range version (counter overflow) is the malformation
 const newerThanMounted = (set: SlotSetV1): SlotSetV1 =>
   Number.isSafeInteger(set.version) && set.version <= 3
     ? { ...set, version: 99 }
     : set;
 
-const lastSubscribe = () => subscribes[subscribes.length - 1]!;
+const lastGet = () => gets[gets.length - 1]!;
 
-const reply = async (index: number, snapshot: unknown) => {
-  const pending = subscribes[index]!;
+const reply = async (index: number, list: unknown) => {
   await act(async () => {
-    pending.resolve(
-      JSON.stringify({
-        success: { subscription_id: pending.subscriptionId, snapshot },
-      }),
-    );
+    gets[index]!.resolve(JSON.stringify({ success: list }));
   });
 };
 
-const emitSet = async (
-  snapshot: unknown,
-  subscriptionId = lastSubscribe().subscriptionId,
-) => {
-  await act(async () => {
-    const raw = JSON.stringify({
-      id: EVENT,
-      subscription_id: subscriptionId,
-      snapshot,
-    });
-    mockListeners.get(EVENT)?.forEach(cb => cb(raw));
-  });
+const emitRaw = (snapshot: unknown) => {
+  const raw = JSON.stringify({ id: EVENT, snapshot });
+  mockListeners.get(EVENT)?.forEach(cb => cb(raw));
+};
+const emitSet = async (snapshot: unknown) => {
+  await act(async () => emitRaw(snapshot));
 };
 
-// Mounts a custom element flow and answers its subscribe with `snapshot`
+// Mounts a custom element flow and answers its request with `snapshot`
 const mountWith = async (
   snapshot: (viewId: string) => SlotSetV1,
   element = view(),
 ) => {
   await render(element);
-  await reply(subscribes.length - 1, snapshot(lastSubscribe().viewId));
+  await reply(gets.length - 1, snapshot(lastGet().viewId));
 };
 
 beforeEach(() => {
   tree = undefined;
   commits = 0;
-  subscribes = [];
+  onCommit = () => undefined;
+  seen = [];
+  resetSlotStore();
+  appStateListeners.clear();
+  RN.AppState = {
+    addEventListener: (_type: string, cb: (status: string) => void) => {
+      appStateListeners.add(cb);
+      return { remove: () => appStateListeners.delete(cb) };
+    },
+  };
+  gets = [];
   rendered = [];
   mounts = 0;
   unmounts = 0;
@@ -324,6 +370,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
+  delete RN.AppState;
 });
 
 describe('custom elements v1: protocol selection and first commit', () => {
@@ -339,31 +386,26 @@ describe('custom elements v1: protocol selection and first commit', () => {
     expect(mockHandle).not.toHaveBeenCalled();
     expect(mockGetConstants).not.toHaveBeenCalled();
     expect(listenerCount(EVENT)).toBe(0);
+    expect(views()).toBe(0);
     expect(listenerCount('flow_view_did_appear')).toBe(1);
   });
 
   it('customFlowHostInFirstCommit', async () => {
     await render(view({ style: { flex: 1 }, testID: 'flow' }));
 
-    // Subscribe still unanswered: the host is from the first commit
-    expect(subscribes).toHaveLength(1);
+    // Request still unanswered: the host is from the first commit
+    expect(gets).toHaveLength(1);
     expect(hosts()).toHaveLength(1);
     expect(commits).toBe(1);
     expect(hostProps().customElementTypes).toEqual(['review_card']);
     expect(hostProps().style).toEqual([{ flex: 1 }, { direction: 'ltr' }]);
     expect(hostProps().testID).toBe('flow');
 
-    // Listener first, then subscribe with a fresh id for this view
+    // Listener first, then the request of this view
     expect(mockLog.indexOf(`subscribe:${EVENT}`)).toBeLessThan(
-      mockLog.indexOf(`handle:${SUBSCRIBE}`),
+      mockLog.indexOf(`handle:${GET}`),
     );
-    expect(requests(SUBSCRIBE)).toEqual([
-      {
-        method: SUBSCRIBE,
-        view_id: hostViewId(),
-        subscription_id: expect.any(String),
-      },
-    ]);
+    expect(requests(GET)).toEqual([{ method: GET, view_id: hostViewId() }]);
     expect(slotNodes()).toHaveLength(0);
   });
 
@@ -400,7 +442,8 @@ describe('custom elements v1: protocol selection and first commit', () => {
     ).toHaveLength(1);
     expect(mockLog.filter(entry => entry.startsWith('handle:'))).toEqual([]);
     expect(listenerCount(EVENT)).toBe(0);
-    expect(requests(SUBSCRIBE)).toEqual([]);
+    expect(views()).toBe(0);
+    expect(requests(GET)).toEqual([]);
   });
 
   it('reads the protocol once per runtime and keeps it for later presentations', async () => {
@@ -414,7 +457,7 @@ describe('custom elements v1: protocol selection and first commit', () => {
       </>,
     );
     expect(mockGetConstants).toHaveBeenCalledTimes(1);
-    expect(requests(SUBSCRIBE)).toHaveLength(2);
+    expect(requests(GET)).toHaveLength(2);
   });
 
   it('reads a constant exposed as a module property (legacy interop)', () => {
@@ -443,7 +486,7 @@ describe('custom elements v1: protocol selection and first commit', () => {
       id => fixtureSet('event-first-offer', id),
       view({ children: <View testID="loading" /> }),
     );
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
     expect(
       tree!.root.findAll(node => node.props['testID'] === 'loading'),
     ).toHaveLength(0);
@@ -466,7 +509,7 @@ describe('custom elements v1: snapshot store', () => {
   it('appliesInitialSet', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
 
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
     expect(lastProps()).toMatchObject({
       id: 'r',
       type: 'review_card',
@@ -480,10 +523,10 @@ describe('custom elements v1: snapshot store', () => {
     expect(mounts).toBe(1);
   });
 
-  it('applies an event that arrives before the subscribe reply', async () => {
+  it('applies an event that arrives before the reply', async () => {
     await render(view());
     await emitSet(fixtureSet('event-first-offer'));
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
   });
 
   it('olderSnapshotIgnored', async () => {
@@ -492,15 +535,15 @@ describe('custom elements v1: snapshot store', () => {
     await emitSet(fixtureSet('event-first-offer'));
     await reply(
       0,
-      slotSet(1, 2, [slot({ offer: offer({ token: 6, max_width: 100 }) })]),
+      slotSet(2, [slot({ offer: offer({ token: 6, max_width: 100 }) })]),
     );
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
 
-    // A newer epoch wins regardless of version; the old epoch never returns
-    await emitSet(fixtureSet('event-epoch-replaced'));
-    await emitSet(slotSet(1, 99, [slot({ handle: 'h9' })]));
-    await emitSet(slotSet(null, 0, []));
-    expect(nativeIds()).toEqual(['2:h1:1']);
+    // A new session goes on with the same counter; its older lists never return
+    await emitSet(fixtureSet('event-host-replaced'));
+    await emitSet(slotSet(3, [slot({ handle: 'h9' })]));
+    await emitSet(slotSet(1, []));
+    expect(nativeIds()).toEqual(['h2:7']);
   });
 
   it('duplicateSnapshotDoesNotRemount', async () => {
@@ -516,27 +559,15 @@ describe('custom elements v1: snapshot store', () => {
     expect(mounts).toBe(1);
   });
 
-  it('epochChangeClearsRetiredSlots', async () => {
+  it('hostChangeClearsRetiredSlots', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
-    const oldSend = lastProps().sendMessage;
+    await emitSet(fixtureSet('event-host-replaced'));
+    expect(nativeIds()).toEqual(['h2:7']);
 
-    await emitSet(fixtureSet('event-epoch-replaced'));
-    expect(nativeIds()).toEqual(['2:h1:1']);
-    expect(mounts).toBe(2);
-    expect(unmounts).toBe(1);
-
-    mockHandle.mockClear();
-    await expect(oldSend({ a: 1 })).resolves.toBe(false);
-    expect(mockHandle).not.toHaveBeenCalled();
-
-    await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(true);
-    expect(requests(SEND)).toEqual([
-      expect.objectContaining({ epoch: 2, handle: 'h1' }),
-    ]);
-
-    // Host closed without a replacement: empty set under its own epoch
-    await emitSet(slotSet(2, 2, []));
+    // Host closed without a replacement
+    await emitSet(slotSet(5, []));
     expect(nativeIds()).toEqual([]);
+    expect(unmounts).toBe(2);
   });
 
   describe('malformedSetKeepsLastValidAndReportsFallback', () => {
@@ -549,7 +580,7 @@ describe('custom elements v1: snapshot store', () => {
       try {
         await mountWith(id => fixtureSet('event-first-offer', id));
 
-        // Newer than the mounted (1, 3), else it is only a stale delivery
+        // Newer than the mounted 3, else it is only a stale delivery
         await emitSet(newerThanMounted(fixtureSet(name)));
 
         // Reported; the rendered slot is surrendered and leaves the tree
@@ -557,47 +588,38 @@ describe('custom elements v1: snapshot store', () => {
         expect(requests(SURRENDER)).toEqual([
           {
             method: SURRENDER,
-            view_id: hostViewId(),
-            epoch: 1,
             handle: 'h1',
           },
         ]);
         expect(nativeIds()).toEqual([]);
         expect(unmounts).toBe(1);
-        // The subscription stays
-        expect(requests(UNSUBSCRIBE)).toEqual([]);
         expect(listenerCount(EVENT)).toBe(1);
+        expect(views()).toBe(1);
 
         // The last valid set stays the ordering reference
-        await emitSet(slotSet(1, 2, [slot({ handle: 'h2' })]));
+        await emitSet(slotSet(2, [slot({ handle: 'h2' })]));
         expect(nativeIds()).toEqual([]);
       } finally {
         warn.mockRestore();
       }
     });
 
-    it('an unidentifiable subscribe reply keeps the rendered slots and resubscribes', async () => {
+    it('an unreadable reply keeps the rendered slots and asks again', async () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await render(view());
         await emitSet(fixtureSet('event-first-offer'));
-        // A late reply whose epoch cannot be ordered: nothing proves it newer
+        // A late reply that cannot be ordered: nothing proves it newer
         await reply(0, {
           view_id: hostViewId(),
-          epoch: 'A',
-          version: 1,
+          version: 'x',
           slots: [],
         });
 
         expect(warn).toHaveBeenCalledTimes(1);
         expect(requests(SURRENDER)).toEqual([]);
-        expect(nativeIds()).toEqual(['1:h1:7']);
-        expect(requests(UNSUBSCRIBE)).toEqual([]);
-        // Same subscription asked again for its snapshot
-        expect(subscribes).toHaveLength(2);
-        expect(subscribes[1]!.subscriptionId).toBe(
-          subscribes[0]!.subscriptionId,
-        );
+        expect(nativeIds()).toEqual(['h1:7']);
+        expect(gets).toHaveLength(2);
       } finally {
         warn.mockRestore();
       }
@@ -611,7 +633,7 @@ describe('custom elements v1: snapshot store', () => {
         expect(warn).toHaveBeenCalledTimes(1);
         expect(requests(SURRENDER)).toEqual([]);
         await emitSet(fixtureSet('event-first-offer'));
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(nativeIds()).toEqual(['h1:7']);
       } finally {
         warn.mockRestore();
       }
@@ -631,9 +653,9 @@ describe('custom elements v1: snapshot store', () => {
 
     it('laterValidSetRendersNewHandlesAfterMalformed', async () => {
       await mountWith(id =>
-        slotSet(1, 3, [slot(), slot({ handle: 'h2', offer: null })], id),
+        slotSet(3, [slot(), slot({ handle: 'h2', offer: null })], id),
       );
-      expect(nativeIds()).toEqual(['1:h1:7']);
+      expect(nativeIds()).toEqual(['h1:7']);
 
       await emitSet(fixtureSet('event-duplicate-handle.invalid'));
       // Only rendered slots are surrendered: h2 had no offer yet
@@ -642,31 +664,28 @@ describe('custom elements v1: snapshot store', () => {
       ]);
 
       await emitSet(
-        slotSet(1, 9, [
+        slotSet(9, [
           slot({ handle: 'h2', offer: offer({ token: 4 }) }),
           slot({ handle: 'h3', custom_id: 'q', offer: offer({ token: 5 }) }),
         ]),
       );
-      expect(nativeIds()).toEqual(['1:h2:4', '1:h3:5']);
+      expect(nativeIds()).toEqual(['h2:4', 'h3:5']);
       await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(true);
       expect(requests(SEND)).toEqual([
-        expect.objectContaining({ epoch: 1, handle: 'h3' }),
+        expect.objectContaining({ handle: 'h3' }),
       ]);
     });
 
     it('surrenderedHandleReappearingStaysUnrendered', async () => {
-      const activity = (mode: 'visible' | 'hidden') => (
-        <React.Activity mode={mode}>{view()}</React.Activity>
-      );
       await mountWith(
         id => fixtureSet('event-first-offer', id),
         activity('visible'),
       );
       await emitSet(fixtureSet('event-duplicate-handle.invalid'));
 
-      // Same (epoch, handle) with a new offer and new content: still surrendered
+      // Same handle with a new offer and new content: still surrendered
       await emitSet(
-        slotSet(1, 9, [
+        slotSet(9, [
           slot({
             offer: offer({ token: 8 }),
             content_version: 2,
@@ -676,20 +695,20 @@ describe('custom elements v1: snapshot store', () => {
       );
       expect(nativeIds()).toEqual([]);
 
-      // Also after a re-subscribe of the same view
+      // Also after the same view was shown again
       await render(activity('hidden'));
       await render(activity('visible'));
-      await reply(1, slotSet(1, 10, [slot({ offer: offer({ token: 9 }) })]));
+      await reply(1, slotSet(10, [slot({ offer: offer({ token: 9 }) })]));
       expect(nativeIds()).toEqual([]);
       expect(requests(SURRENDER)).toHaveLength(1);
 
-      // The same handle string under a new epoch is a new occurrence
-      await emitSet(fixtureSet('event-epoch-replaced'));
-      expect(nativeIds()).toEqual(['2:h1:1']);
+      // The handle of a new session is a new occurrence
+      await emitSet({ ...fixtureSet('event-host-replaced'), version: 11 });
+      expect(nativeIds()).toEqual(['h2:7']);
     });
   });
 
-  it.each<[string, (pending: PendingSubscribe) => void]>([
+  it.each<[string, (pending: PendingGet) => void]>([
     [
       'an error reply',
       pending =>
@@ -702,78 +721,19 @@ describe('custom elements v1: snapshot store', () => {
     const warn = jest.spyOn(Log, 'warn');
     try {
       await render(view());
-      await act(async () => fail(subscribes[0]!));
+      await act(async () => fail(gets[0]!));
       expect(hosts()).toHaveLength(1);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(requests(SURRENDER)).toEqual([]);
       // A later event still applies
       await emitSet(fixtureSet('event-first-offer'));
-      expect(nativeIds()).toEqual(['1:h1:7']);
+      expect(nativeIds()).toEqual(['h1:7']);
     } finally {
       warn.mockRestore();
     }
   });
 
-  it('ignores events of another subscription', async () => {
-    await mountWith(id => fixtureSet('event-first-offer', id));
-    await emitSet(fixtureSet('event-epoch-replaced'), 'other');
-    expect(nativeIds()).toEqual(['1:h1:7']);
-  });
-
-  it('unmountBeforeSubscribeResponseUnsubscribes', async () => {
-    await render(view());
-    const { subscriptionId } = lastSubscribe();
-    await act(async () => tree!.unmount());
-    tree = undefined;
-    expect(listenerCount(EVENT)).toBe(0);
-
-    await act(async () => {
-      subscribes[0]!.resolve(
-        JSON.stringify({
-          success: {
-            subscription_id: subscriptionId,
-            snapshot: fixtureSet('event-first-offer', subscribes[0]!.viewId),
-          },
-        }),
-      );
-    });
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: subscriptionId },
-    ]);
-  });
-
-  it('unsubscribes on unmount after the reply', async () => {
-    await mountWith(id => fixtureSet('event-first-offer', id));
-    const { subscriptionId } = lastSubscribe();
-    await act(async () => tree!.unmount());
-    tree = undefined;
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: subscriptionId },
-    ]);
-    expect(requests(SURRENDER)).toEqual([]);
-  });
-
-  it('strictModeLeavesOneSubscription', async () => {
-    await render(<React.StrictMode>{view()}</React.StrictMode>);
-    expect(subscribes).toHaveLength(2);
-    expect(listenerCount(EVENT)).toBe(1);
-
-    // The ended run's reply is not applied and its subscription is released
-    await reply(0, fixtureSet('event-epoch-replaced'));
-    expect(nativeIds()).toEqual([]);
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: subscribes[0]!.subscriptionId },
-    ]);
-
-    await reply(1, fixtureSet('event-first-offer'));
-    expect(nativeIds()).toEqual(['1:h1:7']);
-    expect(requests(SUBSCRIBE).length - requests(UNSUBSCRIBE).length).toBe(1);
-  });
-
-  it('re-subscribes on <Activity> show and keeps the slots of the same view', async () => {
-    const activity = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>{view()}</React.Activity>
-    );
+  it('asks again on <Activity> show and keeps the slots of the same view', async () => {
     await mountWith(
       id => fixtureSet('event-first-offer', id),
       activity('visible'),
@@ -781,102 +741,72 @@ describe('custom elements v1: snapshot store', () => {
     const node = slotNodes()[0];
 
     await render(activity('hidden'));
-    expect(listenerCount(EVENT)).toBe(0);
-    expect(requests(UNSUBSCRIBE)).toHaveLength(1);
+    expect(listenerCount(EVENT)).toBe(1);
+    expect(gets).toHaveLength(1);
 
     await render(activity('visible'));
-    expect(subscribes).toHaveLength(2);
-    expect(subscribes[1]!.subscriptionId).not.toBe(
-      subscribes[0]!.subscriptionId,
-    );
+    expect(gets).toHaveLength(2);
     expect(slotNodes()[0]).toBe(node);
 
-    // Re-subscribe returns the newest set; the slot stays mounted
+    // The reply is the newest list; the slot stays mounted
     const mountsAfterShow = mounts;
-    await reply(1, slotSet(1, 4, [slot({ offer: offer({ token: 8 }) })]));
+    await reply(1, slotSet(4, [slot({ offer: offer({ token: 8 }) })]));
     expect(slotNodes()[0]).toBe(node);
-    expect(nativeIds()).toEqual(['1:h1:8']);
+    expect(nativeIds()).toEqual(['h1:8']);
     expect(mounts).toBe(mountsAfterShow);
   });
 
-  it('re-subscribes with the same id when the app returns to the foreground', async () => {
-    const appStateListeners = new Set<(status: string) => void>();
-    // The module object itself: an `import *` namespace is a copy
-    const RN = jest.requireMock<{ AppState?: unknown }>('react-native');
-    const saved = RN.AppState;
-    RN.AppState = {
-      addEventListener: (_type: string, cb: (status: string) => void) => {
-        appStateListeners.add(cb);
-        return { remove: () => appStateListeners.delete(cb) };
-      },
-    };
-    try {
-      await mountWith(id => fixtureSet('event-first-offer', id));
-      const { subscriptionId } = lastSubscribe();
+  it('asks again when the app returns to the foreground', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await appState('background');
+    expect(gets).toHaveLength(1);
 
-      await act(async () => appStateListeners.forEach(cb => cb('background')));
-      expect(subscribes).toHaveLength(1);
+    await appState('active');
+    expect(requests(GET)[1]).toEqual({ method: GET, view_id: hostViewId() });
+    await reply(1, slotSet(5, [slot({ offer: offer({ token: 9 }) })]));
+    expect(nativeIds()).toEqual(['h1:9']);
 
-      await act(async () => appStateListeners.forEach(cb => cb('active')));
-      expect(subscribes).toHaveLength(2);
-      expect(subscribes[1]!.subscriptionId).toBe(subscriptionId);
-      await reply(1, slotSet(1, 5, [slot({ offer: offer({ token: 9 }) })]));
-      expect(nativeIds()).toEqual(['1:h1:9']);
-
-      await act(async () => tree!.unmount());
-      tree = undefined;
-      expect(appStateListeners.size).toBe(0);
-    } finally {
-      RN.AppState = saved;
-    }
+    await unmount();
+    expect(appStateListeners.size).toBe(0);
   });
 
   it('starts from scratch for a new view id', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
     const oldId = hostViewId();
-    const oldSubscription = lastSubscribe().subscriptionId;
 
     await render(view({ flow: flowB() }));
     expect(hostViewId()).not.toBe(oldId);
     expect(nativeIds()).toEqual([]);
-    expect(lastSubscribe().viewId).toBe(hostViewId());
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: oldSubscription },
-    ]);
+    expect(lastGet().viewId).toBe(hostViewId());
+    expect(views()).toBe(1);
 
     await reply(1, fixtureSet('event-first-offer'));
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
   });
 
-  it('drops and releases a late reply of the previous view id', async () => {
+  it('drops a late reply of the previous view id', async () => {
     await render(view());
-    const old = lastSubscribe();
+    const old = lastGet();
     await render(view({ flow: flowB() }));
-    expect(requests(UNSUBSCRIBE)).toEqual([]);
 
     await reply(0, fixtureSet('event-first-offer', old.viewId));
     expect(nativeIds()).toEqual([]);
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: old.subscriptionId },
-    ]);
+    expect(gets).toHaveLength(2);
   });
 
-  it('switching the map: empty → non-empty subscribes with the host at once, back to empty releases it', async () => {
+  it('switching the map: empty → non-empty asks with the host at once, back to empty drops the entry', async () => {
     await render(view({ customElements: {} }));
     const ordinaryHost = hosts()[0];
     await render(view());
     expect(hosts()).toHaveLength(1);
     expect(hosts()[0]).not.toBe(ordinaryHost);
-    expect(lastSubscribe().viewId).toBe(hostViewId());
+    expect(lastGet().viewId).toBe(hostViewId());
     expect(listenerCount(EVENT)).toBe(1);
     await reply(0, fixtureSet('event-first-offer'));
 
     await render(view({ customElements: {} }));
-    expect(listenerCount(EVENT)).toBe(0);
+    expect(views()).toBe(0);
     expect(nativeIds()).toEqual([]);
-    expect(requests(UNSUBSCRIBE)).toEqual([
-      { method: UNSUBSCRIBE, subscription_id: subscribes[0]!.subscriptionId },
-    ]);
   });
 
   it('passes the sorted map keys as a stable customElementTypes and keeps flowJson across snapshots', async () => {
@@ -892,95 +822,87 @@ describe('custom elements v1: snapshot store', () => {
     );
     expect(hostProps().customElementTypes).toBe(types);
     expect(hostProps().flowJson).toBe(flowJson);
-    expect(requests(SUBSCRIBE)).toHaveLength(1);
+    expect(requests(GET)).toHaveLength(1);
   });
 
   it('keeps two occurrences of one custom_id apart', async () => {
     await mountWith(id =>
       slotSet(
         1,
-        1,
         [slot(), slot({ handle: 'h2', offer: offer({ token: 3 }) })],
         id,
       ),
     );
-    expect(nativeIds()).toEqual(['1:h1:7', '1:h2:3']);
+    expect(nativeIds()).toEqual(['h1:7', 'h2:3']);
     expect(mounts).toBe(2);
     expect(rendered.map(p => p.id)).toEqual(['r', 'r']);
   });
 
   it('sameCustomIdOnTwoViewsIsIndependent', async () => {
-    const PerView: React.FC<AdaptyCustomElementProps> = props => {
-      rendered.push(props);
-      return <View testID={`card-${String(props.bindings['rating'])}`} />;
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const PerView: React.FC<AdaptyCustomElementProps> = ({ bindings }) => {
+      if (bindings['boom']) throw new Error('boom');
+      return <View testID={`card-${String(bindings['rating'])}`} />;
     };
+    const cards = (host: ReactTestInstance, rating: number) =>
+      host.findAll(n => n.props['testID'] === `card-${rating}`);
+    const withBindings = (
+      handle: string,
+      content_version: number,
+      bindings: SlotRecordV1['context']['bindings'],
+    ) =>
+      slot({
+        handle,
+        content_version,
+        context: { ...baseSlot().context, bindings },
+      });
     const map = { review_card: PerView };
-    await render(
-      <>
-        {view({ customElements: map })}
-        {view({ customElements: map, flow: flowB() })}
-      </>,
-    );
-    const [subA, subB] = subscribes;
-    await reply(0, slotSet(1, 1, [slot()], subA!.viewId));
-    await reply(
-      1,
-      slotSet(
-        2,
-        1,
-        [slot({ context: { ...baseSlot().context, bindings: { rating: 2 } } })],
-        subB!.viewId,
-      ),
-    );
-    expect(nativeIds(hosts()[0])).toEqual(['1:h1:7']);
-    expect(nativeIds(hosts()[1])).toEqual(['2:h1:7']);
+    try {
+      await render(
+        <>
+          {view({ customElements: map })}
+          {view({ customElements: map, flow: flowB() })}
+        </>,
+      );
+      const [a, b] = [gets[0]!.viewId, gets[1]!.viewId];
+      await reply(0, slotSet(1, [withBindings('h1', 1, { rating: 4 })], a));
+      await reply(1, slotSet(2, [withBindings('h2', 1, { rating: 2 })], b));
+      expect(nativeIds(hosts()[0])).toEqual(['h1:7']);
+      expect(nativeIds(hosts()[1])).toEqual(['h2:7']);
 
-    // A change for view A leaves view B alone
-    await emitSet(
-      slotSet(
-        1,
-        2,
-        [
-          slot({
-            content_version: 2,
-            context: { ...baseSlot().context, bindings: { rating: 5 } },
-          }),
-        ],
-        subA!.viewId,
-      ),
-      subA!.subscriptionId,
-    );
-    expect(
-      hosts()[0]!.findAll(n => n.props['testID'] === 'card-5'),
-    ).toHaveLength(1);
-    expect(
-      hosts()[1]!.findAll(n => n.props['testID'] === 'card-2'),
-    ).toHaveLength(1);
+      // A change for view A leaves view B alone
+      await emitSet(slotSet(3, [withBindings('h1', 2, { rating: 5 })], a));
+      expect(cards(hosts()[0]!, 5)).toHaveLength(1);
+      expect(cards(hosts()[1]!, 2)).toHaveLength(1);
 
-    // Sends are addressed to their own view and epoch
-    const sendOf = (index: number) =>
-      (hosts()[index]!.findByType(PerView).props as AdaptyCustomElementProps)
-        .sendMessage;
-    await sendOf(0)({ from: 'a' });
-    await sendOf(1)({ from: 'b' });
-    expect(requests(SEND)).toEqual([
-      expect.objectContaining({
-        view_id: subA!.viewId,
-        epoch: 1,
-        payload: { from: 'a' },
-      }),
-      expect.objectContaining({
-        view_id: subB!.viewId,
-        epoch: 2,
-        payload: { from: 'b' },
-      }),
-    ]);
+      // Sends are addressed to their own slot
+      const sendOf = (index: number) =>
+        (hosts()[index]!.findByType(PerView).props as AdaptyCustomElementProps)
+          .sendMessage;
+      await sendOf(0)({ from: 'a' });
+      await sendOf(1)({ from: 'b' });
+      expect(requests(SEND)).toEqual([
+        { method: SEND, handle: 'h1', payload: { from: 'a' } },
+        { method: SEND, handle: 'h2', payload: { from: 'b' } },
+      ]);
+
+      // A throwing component gives up its own slot only
+      await emitSet(slotSet(4, [withBindings('h1', 3, { boom: true })], a));
+      expect(requests(SURRENDER)).toEqual([
+        { method: SURRENDER, handle: 'h1' },
+      ]);
+      expect(cards(hosts()[1]!, 2)).toHaveLength(1);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
 
 describe('custom elements v1: structure sharing', () => {
   const prevSet = (): SlotSetV1 =>
-    slotSet(1, 1, [slot(), slot({ handle: 'h2', custom_id: 'q' })], 'v1');
+    slotSet(1, [slot(), slot({ handle: 'h2', custom_id: 'q' })], 'v1');
   const parsed = (set: SlotSetV1) => {
     const result = parseSlotSet(JSON.parse(JSON.stringify(set)), set.view_id);
     if (typeof result === 'string') throw new Error(result);
@@ -993,7 +915,6 @@ describe('custom elements v1: structure sharing', () => {
       prev,
       parsed(
         slotSet(
-          1,
           2,
           [
             slot(),
@@ -1041,7 +962,6 @@ describe('custom elements v1: structure sharing', () => {
       prev,
       parsed(
         slotSet(
-          1,
           2,
           [
             slot({ offer: offer({ token: 8, max_width: 200 }) }),
@@ -1059,7 +979,7 @@ describe('custom elements v1: structure sharing', () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
     const first = lastProps();
     await emitSet(
-      slotSet(1, 4, [slot({ offer: offer({ token: 8, max_width: 200 }) })]),
+      slotSet(4, [slot({ offer: offer({ token: 8, max_width: 200 }) })]),
     );
     const second = lastProps();
     expect(second.constraints).toEqual({ maxWidth: 200 });
@@ -1079,7 +999,6 @@ describe('custom elements v1: structure sharing', () => {
         prev,
         parsed(
           slotSet(
-            1,
             2,
             [
               slot({ offer: offer(change) }),
@@ -1099,9 +1018,12 @@ describe('custom elements v1: structure sharing', () => {
     },
   );
 
-  it('does not share records across epochs with the same handle', () => {
+  it('does not share records across handles', () => {
     const prev = parsed(prevSet());
-    const next = mergeSlotSet(prev, parsed({ ...prevSet(), epoch: 2 }));
+    const next = mergeSlotSet(
+      prev,
+      parsed(slotSet(2, [slot({ handle: 'h9' })], 'v1')),
+    );
     expect(next.slots[0]).not.toBe(prev.slots[0]);
     expect(next.slots[0]!.context).not.toBe(prev.slots[0]!.context);
   });
@@ -1111,20 +1033,17 @@ describe('custom elements v1: structure sharing', () => {
     expect(mergeSlotSet(prev, parsed(prevSet()))).toBe(prev);
     expect(mergeSlotSet(prev, parsed({ ...prevSet(), version: 0 }))).toBe(prev);
     expect(
-      mergeSlotSet(
-        prev,
-        parsed({ ...prevSet(), epoch: null, version: 0, slots: [] }),
-      ),
+      mergeSlotSet(prev, parsed({ ...prevSet(), version: 0, slots: [] })),
     ).toBe(prev);
   });
 
-  it('orders sets by (epoch, version) with null below every epoch', () => {
-    const at = (epoch: number | null, version: number) =>
-      slotSet(epoch, version, [], 'v1');
-    expect(compareSlotSets(at(null, 0), at(0, 0))).toBeLessThan(0);
-    expect(compareSlotSets(at(2, 1), at(1, 99))).toBeGreaterThan(0);
-    expect(compareSlotSets(at(1, 3), at(1, 2))).toBeGreaterThan(0);
-    expect(compareSlotSets(at(1, 3), at(1, 3))).toBe(0);
+  it('orders sets by the version alone', () => {
+    const at = (version: number, slots: SlotRecordV1[] = []) =>
+      slotSet(version, slots, 'v1');
+    const prev = at(3, [slot()]);
+    expect(mergeSlotSet(prev, at(4)).slots).toEqual([]);
+    expect(mergeSlotSet(prev, at(2, [slot({ handle: 'h2' })]))).toBe(prev);
+    expect(mergeSlotSet(null, at(0))).toEqual(at(0));
   });
 });
 
@@ -1134,18 +1053,17 @@ describe('custom elements v1: slots', () => {
     expect(slotNodes()).toHaveLength(0);
     expect(rendered).toHaveLength(0);
 
-    await emitSet(slotSet(1, 2, [slot()]));
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    await emitSet(slotSet(2, [slot()]));
+    expect(nativeIds()).toEqual(['h1:7']);
   });
 
   it('slotKeyStableAcrossOfferAndContent', async () => {
-    expect(slotKeyV1(1, 'h1')).toBe('1:h1');
     await mountWith(id => fixtureSet('event-first-offer', id));
     const node = slotNodes()[0];
 
-    await emitSet(slotSet(1, 4, [slot({ offer: offer({ token: 8 }) })]));
+    await emitSet(slotSet(4, [slot({ offer: offer({ token: 8 }) })]));
     await emitSet(
-      slotSet(1, 5, [
+      slotSet(5, [
         slot({
           offer: offer({ token: 8 }),
           content_version: 2,
@@ -1155,7 +1073,7 @@ describe('custom elements v1: slots', () => {
     );
 
     expect(slotNodes()[0]).toBe(node);
-    expect(nativeIds()).toEqual(['1:h1:8']);
+    expect(nativeIds()).toEqual(['h1:8']);
     expect(lastProps().bindings).toEqual({ rating: 5 });
     expect(mounts).toBe(1);
   });
@@ -1173,7 +1091,7 @@ describe('custom elements v1: slots', () => {
 
     // unlimited → limited on the same handle: same slot, new cap
     const node = slotNodes()[0];
-    await emitSet(slotSet(1, 5, [slot()]));
+    await emitSet(slotSet(5, [slot()]));
     expect(slotNodes()[0]).toBe(node);
     expect(slotNodes()[0]!.props['style']).toEqual({
       position: 'absolute',
@@ -1189,7 +1107,7 @@ describe('custom elements v1: slots', () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
     const first = lastProps().constraints;
     await emitSet(
-      slotSet(1, 4, [
+      slotSet(4, [
         slot({
           content_version: 2,
           context: { ...baseSlot().context, bindings: { rating: 1 } },
@@ -1225,7 +1143,6 @@ describe('custom elements v1: slots', () => {
     await mountWith(id =>
       slotSet(
         1,
-        1,
         [slot({ context: { ...baseSlot().context, payload: raw } })],
         id,
       ),
@@ -1258,7 +1175,7 @@ describe('custom elements v1: sendMessage', () => {
       AdaptyFlowMessageValue
     >;
     await expect(lastProps().sendMessage(payload)).resolves.toBe(true);
-    expect(requests(SEND)).toEqual([{ ...request, view_id: hostViewId() }]);
+    expect(requests(SEND)).toEqual([request]);
   });
 
   it.each<[string, unknown, boolean]>([
@@ -1352,7 +1269,7 @@ describe('custom elements v1: renderer failure', () => {
 
   it('throwingComponentSurrenders', async () => {
     const warn = jest.spyOn(Log, 'warn');
-    await mountWith(id => slotSet(1, 1, [slot(), stars()], id), failing());
+    await mountWith(id => slotSet(1, [slot(), stars()], id), failing());
 
     const details = warn.mock.calls.map(call => call[2]?.());
     expect(details).toContainEqual(
@@ -1366,8 +1283,6 @@ describe('custom elements v1: renderer failure', () => {
     expect(requests(SURRENDER)).toEqual([
       {
         method: SURRENDER,
-        view_id: hostViewId(),
-        epoch: 1,
         handle: 'h1',
       },
     ]);
@@ -1382,7 +1297,7 @@ describe('custom elements v1: renderer failure', () => {
     throwing = false;
     const renders = boomRenders;
     await emitSet(
-      slotSet(1, 2, [
+      slotSet(2, [
         slot({ content_version: 2, offer: offer({ token: 8 }) }),
         stars({ content_version: 2 }),
       ]),
@@ -1395,13 +1310,11 @@ describe('custom elements v1: renderer failure', () => {
 
   it('surrenders once under StrictMode', async () => {
     await render(<React.StrictMode>{failing()}</React.StrictMode>);
-    await reply(subscribes.length - 1, slotSet(1, 1, [slot(), stars()]));
+    await reply(gets.length - 1, slotSet(1, [slot(), stars()]));
 
     expect(requests(SURRENDER)).toEqual([
       {
         method: SURRENDER,
-        view_id: hostViewId(),
-        epoch: 1,
         handle: 'h1',
       },
     ]);
@@ -1418,21 +1331,7 @@ describe('custom elements v1: renderer failure', () => {
       id => fixtureSet('event-first-offer', id),
       view({ customElements: { review_card: EffectBoom } }),
     );
-    expect(requests(SURRENDER)).toEqual([
-      expect.objectContaining({ epoch: 1, handle: 'h1' }),
-    ]);
-  });
-
-  it('a slot of a new epoch with the same handle renders again', async () => {
-    await mountWith(id => fixtureSet('event-first-offer', id), failing());
-    expect(requests(SURRENDER)).toHaveLength(1);
-
-    throwing = false;
-    await emitSet(slotSet(2, 1, [slot()]));
-    expect(tree!.root.findAll(n => n.props['testID'] === 'boom')).toHaveLength(
-      1,
-    );
-    expect(requests(SURRENDER)).toHaveLength(1);
+    expect(requests(SURRENDER)).toEqual([{ method: SURRENDER, handle: 'h1' }]);
   });
 });
 
@@ -1486,7 +1385,7 @@ describe('custom elements v1: sendMessage and the slot lifetime (Rev 8 §1)', ()
       </React.StrictMode>,
     );
     await reply(1, fixtureSet('event-first-offer'));
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
     await expect(settled()).resolves.toEqual([true, true]);
   });
 
@@ -1498,7 +1397,7 @@ describe('custom elements v1: sendMessage and the slot lifetime (Rev 8 §1)', ()
     await render(activityView('hidden', EffectSender));
     await render(activityView('visible', EffectSender));
     await reply(1, fixtureSet('event-first-offer'));
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
     await expect(settled()).resolves.toEqual([true, true]);
   });
 
@@ -1532,7 +1431,7 @@ describe('custom elements v1: sendMessage and the slot lifetime (Rev 8 §1)', ()
         {view({ customElements: { review_card: Saver } })}
       </>,
     );
-    expect(nativeIds()).toEqual(['1:h1:7']);
+    expect(nativeIds()).toEqual(['h1:7']);
     mockHandle.mockClear();
 
     await render(
@@ -1615,21 +1514,16 @@ describe('custom elements v1: wire fixtures', () => {
     expect(parseSlotSet(additive, 'v1')).toBe(additive);
   });
 
-  it('accepts the no-host reply and rejects a no-host set with slots', () => {
-    const { response } = fixture<RpcFixture>('subscribe-no-host');
-    const snapshot = (response['success'] as { snapshot: SlotSetV1 }).snapshot;
-    expect(parseSlotSet(snapshot, 'v1')).toEqual(snapshot);
-    expect(typeof parseSlotSet({ ...snapshot, slots: [slot()] }, 'v1')).toBe(
-      'string',
-    );
-    expect(typeof parseSlotSet({ ...snapshot, version: 1 }, 'v1')).toBe(
-      'string',
-    );
+  it.each(['get-empty', 'get-list'])('accepts the reply of %s', name => {
+    const { request, response } = fixture<RpcFixture>(name);
+    expect(request).toEqual({ method: GET, view_id: 'v1' });
+    const list = response['success'] as SlotSetV1;
+    expect(parseSlotSet(list, 'v1')).toBe(list);
   });
 
   it.each<[string, (s: Record<string, unknown>) => unknown]>([
     ['another view_id', s => ({ ...s, view_id: 'v2' })],
-    ['a string epoch', s => ({ ...s, epoch: 'A' })],
+    ['a string version', s => ({ ...s, version: '3' })],
     ['a negative version', s => ({ ...s, version: -1 })],
     [
       'a negative cap',
@@ -1695,7 +1589,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       expect(lastProps().enabled).toBe(true);
 
       await emitSet(
-        slotSet(1, 9, [
+        slotSet(9, [
           slot({
             content_version: 9,
             context: asProps({ is_enabled: false }),
@@ -1706,7 +1600,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       expect(mounts).toBe(1);
 
       await emitSet(
-        slotSet(1, 10, [
+        slotSet(10, [
           slot({
             content_version: 10,
             context: asProps({ is_enabled: true }),
@@ -1737,7 +1631,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       const marker = nativeIds()[0];
 
       await emitSet(
-        slotSet(1, 9, [
+        slotSet(9, [
           slot({
             content_version: 9,
             context: asProps({ is_enabled: false }),
@@ -1754,7 +1648,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       expect(mounts).toBe(1);
 
       await emitSet(
-        slotSet(1, 10, [
+        slotSet(10, [
           slot({
             content_version: 10,
             context: asProps({ is_enabled: true }),
@@ -1766,72 +1660,35 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
     });
   });
 
-  describe('I4: a new subscription run starts from the native baseline', () => {
-    const activity = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>{view()}</React.Activity>
-    );
-
-    it('a no-host first reply after reveal clears the kept set', async () => {
+  describe('I4: empty lists are ordered like any other', () => {
+    it('a newer empty reply after reveal clears the kept set', async () => {
       await mountWith(
         id => fixtureSet('event-first-offer', id),
         activity('visible'),
       );
-      expect(nativeIds()).toEqual(['1:h1:7']);
+      expect(nativeIds()).toEqual(['h1:7']);
 
       await render(activity('hidden'));
       await render(activity('visible'));
-      await reply(1, slotSet(null, 0, []));
+      await reply(1, slotSet(4, []));
       expect(nativeIds()).toEqual([]);
 
-      // Same epoch, lower version than the cleared set: it applies because the
-      // baseline reset the store
-      await emitSet(slotSet(1, 1, [slot({ offer: offer({ token: 3 }) })]));
-      expect(nativeIds()).toEqual(['1:h1:3']);
-    });
-
-    it('a no-host reply after an event of the same run is stale', async () => {
-      await mountWith(
-        id => fixtureSet('event-first-offer', id),
-        activity('visible'),
+      await emitSet(
+        slotSet(5, [slot({ handle: 'h2', offer: offer({ token: 3 }) })]),
       );
-      await render(activity('hidden'));
-      await render(activity('visible'));
-      await emitSet(slotSet(1, 9, [slot({ offer: offer({ token: 8 }) })]));
-      await reply(1, slotSet(null, 0, []));
-      expect(nativeIds()).toEqual(['1:h1:8']);
+      expect(nativeIds()).toEqual(['h2:3']);
     });
 
-    it('a late no-host reply of the same run does not clear the live set', async () => {
-      const appStateListeners = new Set<(status: string) => void>();
-      const RN = jest.requireMock<{ AppState?: unknown }>('react-native');
-      const saved = RN.AppState;
-      RN.AppState = {
-        addEventListener: (_type: string, cb: (status: string) => void) => {
-          appStateListeners.add(cb);
-          return { remove: () => appStateListeners.delete(cb) };
-        },
-      };
-      try {
-        await render(view());
-        // Second subscribe in the same run
-        await act(async () => appStateListeners.forEach(cb => cb('active')));
-        expect(subscribes).toHaveLength(2);
-
-        // Replies arrive reordered: #2 first, then the late #1
-        await reply(1, slotSet(1, 4, [slot({ offer: offer({ token: 4 }) })]));
-        expect(nativeIds()).toEqual(['1:h1:4']);
-        await reply(0, slotSet(null, 0, []));
-        expect(nativeIds()).toEqual(['1:h1:4']);
-      } finally {
-        RN.AppState = saved;
-      }
-    });
-
-    it('a no-host first reply of the very first run changes nothing', async () => {
+    it('a late empty reply does not clear the live set', async () => {
       await render(view());
-      await emitSet(fixtureSet('event-first-offer'));
-      await reply(0, slotSet(null, 0, []));
-      expect(nativeIds()).toEqual(['1:h1:7']);
+      await appState('active');
+      expect(gets).toHaveLength(2);
+
+      // Replies arrive reordered: #2 first, then the late #1
+      await reply(1, slotSet(4, [slot({ offer: offer({ token: 4 }) })]));
+      expect(nativeIds()).toEqual(['h1:4']);
+      await reply(0, slotSet(1, []));
+      expect(nativeIds()).toEqual(['h1:4']);
     });
   });
 
@@ -1840,14 +1697,14 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await render(view());
-        await emitSet(slotSet(1, 20, [slot()]));
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        await emitSet(slotSet(20, [slot()]));
+        expect(nativeIds()).toEqual(['h1:7']);
 
-        // duplicate handle, but (1, 6) is behind (1, 20)
+        // duplicate handle, but 6 is behind 20
         await reply(0, fixtureSet('event-duplicate-handle.invalid'));
 
         expect(requests(SURRENDER)).toEqual([]);
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(nativeIds()).toEqual(['h1:7']);
         expect(warn).not.toHaveBeenCalled();
       } finally {
         warn.mockRestore();
@@ -1858,7 +1715,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       const warn = jest.spyOn(Log, 'warn');
       try {
         await render(view());
-        await emitSet(slotSet(1, 2, [slot()]));
+        await emitSet(slotSet(2, [slot()]));
         await emitSet(fixtureSet('event-duplicate-handle.invalid'));
         expect(requests(SURRENDER)).toHaveLength(1);
         expect(nativeIds()).toEqual([]);
@@ -1874,7 +1731,7 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
       });
       try {
         await render(view());
-        await emitSet(slotSet(1, 20, [slot()]));
+        await emitSet(slotSet(20, [slot()]));
         await reply(0, fixtureSet('event-duplicate-handle.invalid'));
         expect(seen.map(d => d.outcome)).toEqual(['applied', 'stale']);
       } finally {
@@ -1883,82 +1740,56 @@ describe('custom elements v1: fix wave (I4 I5 I6 I9)', () => {
     });
   });
 
-  describe('I5 remainder: an unidentifiable envelope never surrenders', () => {
-    it('an event with an unidentifiable envelope keeps the handles and resubscribes once', async () => {
+  describe('I5 remainder: an unreadable version never surrenders', () => {
+    it('an event with an unreadable version keeps the handles and asks once', async () => {
       const warn = jest.spyOn(Log, 'warn');
+      const unreadable = () => ({
+        ...fixtureSet('event-first-offer'),
+        version: 'x',
+      });
       try {
         await mountWith(id => fixtureSet('event-first-offer', id));
         const send = lastProps().sendMessage;
 
-        await emitSet({ ...fixtureSet('event-first-offer'), epoch: 'A' });
+        await emitSet(unreadable());
         expect(requests(SURRENDER)).toEqual([]);
-        expect(nativeIds()).toEqual(['1:h1:7']);
+        expect(nativeIds()).toEqual(['h1:7']);
         expect(unmounts).toBe(0);
-        expect(subscribes).toHaveLength(2);
+        expect(gets).toHaveLength(2);
         expect(warn).toHaveBeenCalledTimes(1);
 
-        // While that resubscribe is open, another one only logs
-        await emitSet({ ...fixtureSet('event-first-offer'), version: 'x' });
-        expect(subscribes).toHaveLength(2);
+        // While that request is open, another one only logs
+        await emitSet(unreadable());
+        expect(gets).toHaveLength(2);
         expect(warn).toHaveBeenCalledTimes(2);
-        expect(requests(SURRENDER)).toEqual([]);
 
         // The current handle still sends
         await expect(send({ a: 1 })).resolves.toBe(true);
 
-        // The resubscribe reply applies, and a later unidentifiable one may resubscribe again
-        await reply(1, slotSet(1, 4, [slot()]));
-        expect(nativeIds()).toEqual(['1:h1:7']);
-        await emitSet({ ...fixtureSet('event-first-offer'), view_id: 'other' });
-        expect(subscribes).toHaveLength(3);
+        // A readable list ends the recovery
+        await reply(1, slotSet(4, [slot()]));
+        await emitSet(unreadable());
+        expect(gets).toHaveLength(3);
         expect(requests(SURRENDER)).toEqual([]);
       } finally {
         warn.mockRestore();
       }
     });
 
-    it('a subscribe reply of another subscription keeps the handles and resubscribes', async () => {
-      const warn = jest.spyOn(Log, 'warn');
-      try {
-        await render(view());
-        await emitSet(fixtureSet('event-first-offer'));
-        await act(async () => {
-          subscribes[0]!.resolve(
-            JSON.stringify({
-              success: { subscription_id: 'other', snapshot: null },
-            }),
-          );
-        });
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(requests(SURRENDER)).toEqual([]);
-        expect(nativeIds()).toEqual(['1:h1:7']);
-        expect(subscribes).toHaveLength(2);
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
-    it('traces an unidentifiable delivery as malformed', async () => {
+    it('traces an unreadable delivery as malformed', async () => {
       const seen: CustomElementsTraceDelivery[] = [];
       setCustomElementsTraceObserver(event => {
         if (event.type === 'delivery') seen.push(event);
       });
       try {
         await render(view());
-        await emitSet(slotSet(1, 2, [slot()]));
-        await emitSet({ ...slotSet(1, 3, [slot()]), epoch: 'A' });
+        await emitSet(slotSet(2, [slot()]));
+        await emitSet({ ...slotSet(3, [slot()]), version: 'x' });
         expect(seen.map(d => d.outcome)).toEqual(['applied', 'malformed']);
-        expect(seen[1]!.problem).toMatch(/unidentifiable/);
+        expect(seen[1]!.problem).toMatch(/unreadable/);
       } finally {
         setCustomElementsTraceObserver(null);
       }
-    });
-  });
-
-  describe('I6: the listener survives removeAllListeners', () => {
-    it('subscribes as persistent', async () => {
-      await render(view());
-      expect(mockRawOptions).toContainEqual([EVENT, { persistent: true }]);
     });
   });
 });
@@ -1985,10 +1816,10 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
 
   it('reports every delivery with its outcome', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
-    const { subscriptionId, viewId } = lastSubscribe();
+    const { viewId } = lastGet();
     await emitSet(fixtureSet('event-first-offer'));
-    await emitSet(slotSet(1, 1, []));
-    await emitSet({ view_id: viewId, epoch: 1, version: 'x', slots: [] });
+    await emitSet(slotSet(1, []));
+    await emitSet({ view_id: viewId, version: 'x', slots: [] });
 
     expect(
       deliveries.map(({ delivery, outcome }) => `${delivery}:${outcome}`),
@@ -1998,52 +1829,51 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
       'event:stale',
       'event:malformed',
     ]);
-    expect(deliveries[0]).toMatchObject({
+    expect(deliveries[0]).toEqual({
+      type: 'delivery',
       viewId,
-      subscriptionId,
-      set: { epoch: 1, version: 3 },
+      delivery: 'reply',
+      outcome: 'applied',
+      set: fixtureSet('event-first-offer'),
     });
     expect(deliveries[3]!.set).toBeNull();
     expect(deliveries[3]!.problem).toEqual(expect.any(String));
   });
 
-  it('re-subscribes every live subscription with its own id', async () => {
+  it('asks once per live view', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
-    const { subscriptionId } = lastSubscribe();
 
     let count = 0;
     await act(async () => {
-      count = resubscribeCustomElements();
+      count = refreshCustomElements();
     });
     expect(count).toBe(1);
-    expect(subscribes).toHaveLength(2);
-    expect(subscribes[1]!.subscriptionId).toBe(subscriptionId);
+    expect(gets.map(get => get.viewId)).toEqual([hostViewId(), hostViewId()]);
 
-    // The newest set arrives without a further mutation
-    await reply(1, slotSet(1, 5, [slot({ offer: offer({ token: 9 }) })]));
-    expect(nativeIds()).toEqual(['1:h1:9']);
+    // The newest list arrives without a further mutation
+    await reply(1, slotSet(5, [slot({ offer: offer({ token: 9 }) })]));
+    expect(nativeIds()).toEqual(['h1:9']);
 
-    await act(async () => tree!.unmount());
-    tree = undefined;
-    expect(resubscribeCustomElements()).toBe(0);
+    await unmount();
+    expect(refreshCustomElements()).toBe(0);
   });
 
   it('does nothing in a release bundle', async () => {
     dev.__DEV__ = false;
     await mountWith(id => fixtureSet('event-first-offer', id));
     setCustomElementsTraceObserver(observe);
-    await emitSet(slotSet(1, 4, [slot()]));
+    await emitSet(slotSet(4, [slot()]));
     await lastProps().sendMessage({ probe: 'A' });
 
     expect(events).toEqual([]);
-    expect(resubscribeCustomElements()).toBe(0);
+    expect(refreshCustomElements()).toBe(0);
     expect(customElementsTraceState()).toBeNull();
-    expect(subscribes).toHaveLength(1);
+    expect(gets).toHaveLength(1);
   });
 
   it('reports the native answer every send settled with', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
-    const viewId = lastSubscribe().viewId;
+    const viewId = lastGet().viewId;
     await lastProps().sendMessage({ probe: 'A' });
     sendResponse = async () => JSON.stringify({ success: false });
     await lastProps().sendMessage({ probe: 'B' });
@@ -2056,7 +1886,6 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
       {
         type: 'send',
         viewId,
-        epoch: 1,
         handle: 'h1',
         payload: { probe: 'A' },
         accepted: true,
@@ -2064,7 +1893,6 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
       {
         type: 'send',
         viewId,
-        epoch: 1,
         handle: 'h1',
         payload: { probe: 'B' },
         accepted: false,
@@ -2077,9 +1905,9 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
     ]);
   });
 
-  it('counts live subscriptions and sends waiting for native', async () => {
+  it('counts live views and sends waiting for native', async () => {
     expect(customElementsTraceState()).toEqual({
-      subscriptions: 0,
+      views: 0,
       pendingSends: 0,
     });
     await mountWith(id => fixtureSet('event-first-offer', id));
@@ -2091,21 +1919,20 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
     const sent = lastProps().sendMessage({ probe: 'A' });
     await act(async () => undefined);
     expect(customElementsTraceState()).toEqual({
-      subscriptions: 1,
+      views: 1,
       pendingSends: 1,
     });
 
     settle(JSON.stringify({ success: true }));
     await expect(sent).resolves.toBe(true);
     expect(customElementsTraceState()).toEqual({
-      subscriptions: 1,
+      views: 1,
       pendingSends: 0,
     });
 
-    await act(async () => tree!.unmount());
-    tree = undefined;
+    await unmount();
     expect(customElementsTraceState()).toEqual({
-      subscriptions: 0,
+      views: 0,
       pendingSends: 0,
     });
   });
@@ -2115,11 +1942,603 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
     const root = jest.requireActual<Record<string, unknown>>('@/index');
     for (const name of [
       'setCustomElementsTraceObserver',
-      'resubscribeCustomElements',
+      'refreshCustomElements',
       'customElementsTraceState',
+      'slotStore',
+      'useSlotSet',
+      'sendSlotMessage',
+      'surrenderSlot',
+      'resetSlotStore',
+      'parseSlotSet',
+      'mergeSlotSet',
     ]) {
       expect(ui).not.toHaveProperty(name);
       expect(root).not.toHaveProperty(name);
     }
+  });
+});
+
+describe('custom elements v1: store lifecycle', () => {
+  const mockId = generateId as jest.Mock;
+
+  it('installs the listener before any layout effect', async () => {
+    const Sibling = () => {
+      useLayoutEffect(() => {
+        mockLog.push('layout');
+      }, []);
+      return null;
+    };
+    await render(
+      <>
+        <Sibling />
+        {view()}
+      </>,
+    );
+    const at = (entry: string) => mockLog.indexOf(entry);
+    expect(at(`subscribe:${EVENT}`)).toBeGreaterThanOrEqual(0);
+    expect(at(`subscribe:${EVENT}`)).toBeLessThan(at('layout'));
+    expect(at('layout')).toBeLessThan(at(`handle:${GET}`));
+  });
+
+  it('one listener for the whole runtime', async () => {
+    await render(
+      <>
+        {view()}
+        {view({ flow: flowB() })}
+      </>,
+    );
+    expect(listenerCount(EVENT)).toBe(1);
+    expect(views()).toBe(2);
+
+    await render(<></>);
+    expect(views()).toBe(0);
+    await render(view());
+    expect(views()).toBe(1);
+
+    // Persistent: adapty.removeAllListeners() must not cut the store off
+    expect(listenerCount(EVENT)).toBe(1);
+    expect(mockRawOptions.filter(([event]) => event === EVENT)).toEqual([
+      [EVENT, { persistent: true }],
+    ]);
+  });
+
+  it('two roots share the listener and unmount independently', async () => {
+    await render(view());
+    let other!: ReactTestRenderer;
+    await act(async () => {
+      other = renderer.create(view({ flow: flowB() }));
+    });
+    expect(listenerCount(EVENT)).toBe(1);
+    expect(views()).toBe(2);
+
+    await unmount();
+    expect(views()).toBe(1);
+    await emitSet(fixtureSet('event-first-offer', gets[1]!.viewId));
+    expect(nativeIds(other.root)).toEqual(['h1:7']);
+
+    await act(async () => other.unmount());
+    expect(views()).toBe(0);
+  });
+
+  it('requests the current list once after the mount', async () => {
+    await render(view());
+    expect(requests(GET)).toEqual([{ method: GET, view_id: hostViewId() }]);
+    expect(mockHandle).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lost list is recovered by the reply', async () => {
+    await render(view());
+    await reply(0, fixtureSet('event-first-offer'));
+    expect(nativeIds()).toEqual(['h1:7']);
+  });
+
+  it('an empty reply, then a lost change, recovers on foreground', async () => {
+    await mountWith(id => slotSet(1, [], id));
+    expect(nativeIds()).toEqual([]);
+
+    await appState('active');
+    expect(gets).toHaveLength(2);
+    await reply(1, fixtureSet('event-first-offer'));
+    expect(nativeIds()).toEqual(['h1:7']);
+  });
+
+  it('StrictMode keeps one entry', async () => {
+    await render(<React.StrictMode>{view()}</React.StrictMode>);
+    expect(views()).toBe(1);
+    expect(listenerCount(EVENT)).toBe(1);
+    expect(gets).toHaveLength(2);
+
+    await reply(1, slotSet(4, [slot({ offer: offer({ token: 4 }) })]));
+    await reply(0, slotSet(3, [slot({ offer: offer({ token: 3 }) })]));
+    expect(nativeIds()).toEqual(['h1:4']);
+  });
+
+  it('an entry outlives its host', async () => {
+    await mountWith(
+      id => fixtureSet('event-first-offer', id),
+      activity('visible'),
+    );
+    await render(activity('hidden'));
+    // iOS closed the session with its view; the next one has a new handle
+    await emitSet(slotSet(5, []));
+    await render(activity('visible'));
+    await emitSet(slotSet(6, [slot({ handle: 'h2' })]));
+
+    expect(nativeIds()).toEqual(['h2:7']);
+    expect(requests(SURRENDER)).toEqual([]);
+    expect(views()).toBe(1);
+  });
+
+  it('unmounting while hidden drops the entry and the observers', async () => {
+    const warn = jest.spyOn(Log, 'warn');
+    try {
+      await mountWith(
+        id => fixtureSet('event-first-offer', id),
+        activity('visible'),
+      );
+      await appState('active');
+      const viewId = hostViewId();
+      await render(activity('hidden'));
+      await unmount();
+      expect(views()).toBe(0);
+      expect(appStateListeners.size).toBe(0);
+
+      const renders = rendered.length;
+      await emitSet(slotSet(9, [slot({ handle: 'h2' })], viewId));
+      await reply(1, slotSet(10, [slot({ handle: 'h3' })], viewId));
+      expect(views()).toBe(0);
+      expect(rendered).toHaveLength(renders);
+      expect(gets).toHaveLength(2);
+      expect(warn).not.toHaveBeenCalled();
+      expect(requests(SURRENDER)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['the unmount', 'a new view id'])(
+    'a list still queued at %s changes nothing',
+    async change => {
+      const consoleError = jest.spyOn(console, 'error');
+      try {
+        await render(activity('visible'));
+        const oldId = hostViewId();
+        await render(activity('hidden'));
+        expect(gets).toHaveLength(1);
+
+        // One turn: React has not worked on the list when the mount goes away
+        await act(async () => {
+          emitRaw(fixtureSet('event-first-offer', oldId));
+          expect(rendered).toEqual([]);
+          if (change === 'the unmount') {
+            tree!.unmount();
+            tree = undefined;
+          } else {
+            tree!.update(profiled(activity('hidden', view({ flow: flowB() }))));
+          }
+        });
+        await reply(0, slotSet(9, [slot()], oldId));
+
+        expect(views()).toBe(change === 'the unmount' ? 0 : 1);
+        expect(rendered).toEqual([]);
+        expect(mounts).toBe(0);
+        expect(gets).toHaveLength(1);
+        expect(requests(SURRENDER)).toEqual([]);
+
+        if (change === 'a new view id') {
+          await render(activity('visible', view({ flow: flowB() })));
+          expect(hostViewId()).not.toBe(oldId);
+          expect(rendered).toEqual([]);
+        }
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        consoleError.mockRestore();
+      }
+    },
+  );
+
+  it('every mount gets its own view id', async () => {
+    mockId
+      .mockReturnValueOnce('first')
+      .mockReturnValueOnce('second')
+      .mockReturnValueOnce('third');
+    await render(view());
+    expect(hostViewId()).toBe('a_first:0');
+    await render(view());
+    expect(hostViewId()).toBe('a_first:0');
+    await render(view({ flow: flowB() }));
+    expect(hostViewId()).toBe('b_first:1');
+
+    await unmount();
+    await render(view());
+    expect(hostViewId()).toBe('a_second:0');
+
+    await unmount();
+    await render(view({ customElements: undefined }));
+    expect(hostViewId()).toBe('a_third:0');
+  });
+
+  it('a new store ignores the old host before and after its own list', async () => {
+    const warn = jest.spyOn(Log, 'warn');
+    try {
+      await render(view());
+      const oldId = hostViewId();
+      await unmount();
+      // Stands for a JS reload: the old host lives on in native
+      resetSlotStore();
+      await render(view());
+      expect(hostViewId()).not.toBe(oldId);
+      const before = gets.length;
+
+      await emitSet(slotSet(50, [slot({ handle: 'h50' })], oldId));
+      expect(nativeIds()).toEqual([]);
+      await emitSet(slotSet(3, [slot()]));
+      await emitSet(slotSet(51, [slot({ handle: 'h51' })], oldId));
+
+      expect(nativeIds()).toEqual(['h1:7']);
+      expect(warn).not.toHaveBeenCalled();
+      expect(gets).toHaveLength(before);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('custom elements v1: order and ownership', () => {
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    warn = jest.spyOn(Log, 'warn');
+  });
+  afterEach(() => warn.mockRestore());
+
+  const malformed = (version: number, viewId = hostViewId()) => ({
+    ...fixtureSet('event-duplicate-handle.invalid', viewId),
+    version,
+  });
+
+  it('a newer empty list clears the slots', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await appState('active');
+    await reply(1, slotSet(9, []));
+    expect(nativeIds()).toEqual([]);
+    expect(unmounts).toBe(1);
+  });
+
+  it('a delayed reply without a host loses to the first event', async () => {
+    await render(view());
+    await emitSet(fixtureSet('event-first-offer'));
+    await reply(0, {
+      ...(fixture<RpcFixture>('get-empty').response['success'] as SlotSetV1),
+      view_id: hostViewId(),
+    });
+    expect(nativeIds()).toEqual(['h1:7']);
+    expect(unmounts).toBe(0);
+  });
+
+  it('the version alone decides', async () => {
+    await render(view());
+    await emitSet(slotSet(5, [slot({ offer: offer({ token: 5 }) })]));
+    const before = [commits, rendered.length];
+
+    await reply(0, slotSet(4, [slot({ offer: offer({ token: 4 }) })]));
+    await emitSet(slotSet(5, [slot({ offer: offer({ token: 6 }) })]));
+    expect(nativeIds()).toEqual(['h1:5']);
+    expect([commits, rendered.length]).toEqual(before);
+  });
+
+  it('only the handle changed: remounts and does not inherit the surrender', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    const oldSend = lastProps().sendMessage;
+    await emitSet(fixtureSet('event-host-replaced'));
+    expect([mounts, unmounts]).toEqual([2, 1]);
+
+    mockHandle.mockClear();
+    await expect(oldSend({ a: 1 })).resolves.toBe(false);
+    expect(mockHandle).not.toHaveBeenCalled();
+    await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(true);
+    expect(requests(SEND)).toEqual([
+      { method: SEND, handle: 'h2', payload: { a: 1 } },
+    ]);
+  });
+
+  it('only the handle changed: a component that threw is rendered again', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    let throwing = true;
+    const Boom = () => {
+      if (throwing) throw new Error('boom');
+      return <View testID="boom" />;
+    };
+    try {
+      await mountWith(
+        id => fixtureSet('event-first-offer', id),
+        view({ customElements: { review_card: Boom } }),
+      );
+      throwing = false;
+      await emitSet(fixtureSet('event-host-replaced'));
+      expect(
+        tree!.root.findAll(n => n.props['testID'] === 'boom'),
+      ).toHaveLength(1);
+      expect(requests(SURRENDER)).toEqual([
+        { method: SURRENDER, handle: 'h1' },
+      ]);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('unchanged records keep their identity', async () => {
+    const pair = (n: number) => [
+      slot(),
+      slot({ handle: 'h2', custom_id: 'q', ...content(n) }),
+    ];
+    await mountWith(id => slotSet(1, pair(1), id));
+    const count = (id: string) => rendered.filter(p => p.id === id).length;
+    const [r, q] = [count('r'), count('q')];
+
+    await emitSet(slotSet(2, pair(2)));
+    expect(count('r')).toBe(r);
+    expect(count('q')).toBe(q + 1);
+  });
+
+  it('a reply that names another view touches neither', async () => {
+    await render(
+      <>
+        {view()}
+        {view({ flow: flowB() })}
+      </>,
+    );
+    const [a, b] = [gets[0]!.viewId, gets[1]!.viewId];
+    await emitSet(slotSet(1, [slot()], a));
+    await emitSet(slotSet(2, [slot({ handle: 'h2' })], b));
+
+    await reply(0, slotSet(8, [slot({ handle: 'h8' })], b));
+    expect(gets.map(get => get.viewId)).toEqual([a, b, a]);
+    // The recovery itself is answered for B, and malformed
+    await reply(2, malformed(9, b));
+
+    expect(nativeIds(hosts()[0])).toEqual(['h1:7']);
+    expect(nativeIds(hosts()[1])).toEqual(['h2:7']);
+    expect(requests(SURRENDER)).toEqual([]);
+    expect(gets).toHaveLength(3);
+  });
+
+  it('a late reply after a reconfiguration touches no entry', async () => {
+    await render(view());
+    await render(view({ flow: flowB() }));
+    expect(gets).toHaveLength(2);
+
+    await reply(0, slotSet(9, [slot()], hostViewId()));
+    expect(nativeIds()).toEqual([]);
+    expect(gets).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown]>([
+    ['no view_id', { version: 9, slots: [] }],
+    ['a numeric view_id', { view_id: 1, version: 9, slots: [] }],
+    ['an unknown view_id', { view_id: 'other', version: 9, slots: [] }],
+    ['no list', null],
+  ])(
+    'an event without a readable view id is dropped (%s)',
+    async (_name, list) => {
+      await mountWith(id => fixtureSet('event-first-offer', id));
+      await emitSet(list);
+      expect(warn).not.toHaveBeenCalled();
+      expect(gets).toHaveLength(1);
+      expect(views()).toBe(1);
+      expect(nativeIds()).toEqual(['h1:7']);
+    },
+  );
+
+  it('a stale malformed list never surrenders', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet(malformed(3));
+    await emitSet(malformed(2));
+    expect(requests(SURRENDER)).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(nativeIds()).toEqual(['h1:7']);
+  });
+
+  it('an unreadable version asks for the list once', async () => {
+    const unreadable = () => ({ ...slotSet(4, [slot()]), version: 'x' });
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet(unreadable());
+    await emitSet(unreadable());
+    expect(nativeIds()).toEqual(['h1:7']);
+    expect(gets).toHaveLength(2);
+
+    // An unreadable reply cannot loop
+    await reply(1, unreadable());
+    expect(gets).toHaveLength(2);
+
+    await emitSet(slotSet(5, [slot()]));
+    await emitSet(unreadable());
+    expect(gets).toHaveLength(3);
+    expect(requests(SURRENDER)).toEqual([]);
+  });
+
+  it('a list during a suspended host transition renders and leaves the transition pending', async () => {
+    const never = new Promise<void>(() => undefined);
+    const Suspending = () => {
+      React.use(never);
+      return null;
+    };
+    let pending = false;
+    let go: () => void = () => undefined;
+    const Host = () => {
+      const [next, setNext] = useState(false);
+      const [isPending, startTransition] = useTransition();
+      // The committed value: the transition render that suspends sees `false`
+      useLayoutEffect(() => {
+        pending = isPending;
+      }, [isPending]);
+      go = () => startTransition(() => setNext(true));
+      return (
+        <React.Suspense fallback={<View testID="app-fallback" />}>
+          {next ? <Suspending /> : <View testID="old-screen" />}
+          {view()}
+        </React.Suspense>
+      );
+    };
+    const shown = (id: string) =>
+      tree!.root.findAll(node => node.props['testID'] === id).length;
+
+    await render(<Host />);
+    await act(async () => go());
+    expect(pending).toBe(true);
+
+    await emitSet(fixtureSet('event-first-offer'));
+    expect(nativeIds()).toEqual(['h1:7']);
+    expect(shown('old-screen')).toBe(1);
+    expect(shown('app-fallback')).toBe(0);
+    expect(pending).toBe(true);
+  });
+});
+
+describe('custom elements v1: useSlotSet', () => {
+  const RECORDERS: AdaptyCustomElements = { review_card: Recorder };
+  const recorder = () => view({ customElements: RECORDERS });
+
+  // Emits the first list of view `a_fixed:0` from a layout effect of its commit
+  const FirstCommitEmitter = () => {
+    useLayoutEffect(() => {
+      emitRaw(fixtureSet('event-first-offer', 'a_fixed:0'));
+    }, []);
+    return null;
+  };
+  const mountWithEmitter = async () => {
+    (generateId as jest.Mock).mockReturnValueOnce('fixed');
+    await render(
+      <>
+        {view()}
+        <FirstCommitEmitter />
+      </>,
+    );
+    expect(hostViewId()).toBe('a_fixed:0');
+  };
+
+  it('a list in the first commit is not missed', async () => {
+    await mountWithEmitter();
+    expect(nativeIds()).toEqual(['h1:7']);
+  });
+
+  it('the second read catches what the subscription missed', async () => {
+    const subscribe = jest
+      .spyOn(slotStore, 'subscribe')
+      .mockReturnValue(() => undefined);
+    try {
+      await mountWithEmitter();
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(nativeIds()).toEqual(['h1:7']);
+    } finally {
+      subscribe.mockRestore();
+    }
+  });
+
+  it.each<[string, () => () => React.ReactElement]>([
+    [
+      'only the mode changes',
+      () => {
+        const child = recorder();
+        return () => child;
+      },
+    ],
+    ['the parent renders it again', () => recorder],
+  ])(
+    'the first effect after show sees the content that React already applied (%s)',
+    async (_name, makeChild) => {
+      const child = makeChild();
+      await mountWith(
+        id => slotSet(3, [slot(content(3))], id),
+        activity('visible', child()),
+      );
+      expect(seen).toContain(3);
+
+      await render(activity('hidden', child()));
+      await emitSet(slotSet(4, [slot(content(4))]));
+
+      seen = [];
+      await render(activity('visible', child()));
+      expect(seen.length).toBeGreaterThan(0);
+      expect(new Set(seen)).toEqual(new Set([4]));
+    },
+  );
+
+  it('a list that comes during the show arrives in the end', async () => {
+    await mountWith(
+      id => slotSet(3, [slot(content(3))], id),
+      activity('visible', recorder()),
+    );
+    await render(activity('hidden', recorder()));
+
+    seen = [];
+    const next = slotSet(4, [slot(content(4))]);
+    await act(async () => {
+      startTransition(() =>
+        tree!.update(profiled(activity('visible', recorder()))),
+      );
+      emitRaw(next);
+    });
+    expect(tree!.root.findByType(Recorder).props['bindings']).toEqual({ n: 4 });
+    expect(seen[seen.length - 1]).toBe(4);
+    expect(seen).toEqual([...seen].sort());
+  });
+
+  it('a list of another view is never rendered', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    const oldId = hostViewId();
+    const frames: [string, string[]][] = [];
+    onCommit = () => frames.push([hostViewId(), nativeIds()]);
+
+    await render(view({ flow: flowB() }));
+    const newId = hostViewId();
+    expect(newId).not.toBe(oldId);
+    expect(frames.length).toBeGreaterThan(0);
+    frames.forEach(frame => expect(frame).toEqual([newId, []]));
+
+    await emitSet(slotSet(9, [slot({ handle: 'h2' })]));
+    expect(frames[frames.length - 1]).toEqual([newId, ['h2:7']]);
+  });
+
+  it("the commit's task ends before a mount effect runs", async () => {
+    // With useSyncExternalStore the order is commit, effect, microtask
+    const order: string[] = [];
+    const Probe = () => {
+      useLayoutEffect(() => {
+        order.push('commit');
+        queueMicrotask(() => order.push('microtask'));
+      }, []);
+      useEffect(() => {
+        order.push('effect');
+      }, []);
+      return null;
+    };
+    const until = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i += 1) {
+        await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      expect(done()).toBe(true);
+    };
+    const env = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean };
+    const saved = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      tree = renderer.create(view({ customElements: { review_card: Probe } }));
+      await until(() => gets.length === 1);
+      emitRaw(fixtureSet('event-first-offer', gets[0]!.viewId));
+      await until(() => order.length === 3);
+      expect(order).toEqual(['commit', 'microtask', 'effect']);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = saved;
+    }
+  });
+
+  it('shows nothing when disabled', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await render(view({ customElements: {} }));
+    expect(nativeIds()).toEqual([]);
+    expect(views()).toBe(0);
   });
 });

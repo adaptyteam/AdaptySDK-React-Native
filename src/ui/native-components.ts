@@ -19,16 +19,15 @@ export const ONBOARDING_VIEW_CONFIG = {
 } as const;
 
 /**
- * `nativeID` of a custom elements v1 slot: `<epoch>:<handle>:<token>`, the
+ * `nativeID` of a custom elements v1 slot: `<handle>:<token>`, the
  * offer token being the applied-offer marker. Handles never contain `:`.
  * Decoded only by the RN native adapters.
  * @internal
  */
 export const customElementSlotMarker = (
-  epoch: number,
   handle: string,
   token: number,
-): string => `${epoch}:${handle}:${token}`;
+): string => `${handle}:${token}`;
 
 export const AdaptyFlowViewHost: HostComponent<NativeAdaptyFlowViewProps> =
   get<NativeAdaptyFlowViewProps>('AdaptyFlowView', () => FLOW_VIEW_CONFIG);

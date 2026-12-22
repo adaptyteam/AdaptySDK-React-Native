@@ -8,8 +8,7 @@ const declarations = path.join(
   'node_modules/@adapty/core/dist/index.d.mts',
 );
 const CE_METHODS = [
-  'adapty_ui_subscribe_custom_elements',
-  'adapty_ui_unsubscribe_custom_elements',
+  'adapty_ui_get_custom_elements',
   'adapty_ui_send_custom_element_message',
   'adapty_ui_surrender_custom_element',
 ];
