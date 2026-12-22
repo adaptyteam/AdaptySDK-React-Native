@@ -2844,6 +2844,41 @@ describe('custom elements v1: a component that suspends', () => {
     expectHeld(120, 60);
   });
 
+  it('content that comes back at the held frame is held at that size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    await suspend(2);
+    const narrow = offer({ token: 8, max_width: 160 });
+    await show(3, { ...content(2), offer: narrow });
+    await layout(160, 112);
+
+    // Same frame: RN sends no layout event
+    await resume(2);
+    expectContent();
+    await show(4, { ...content(2), offer: offer({ token: 9 }) });
+    loads[5] = deferred();
+    await show(5, { ...content(5), offer: offer({ token: 9 }) });
+    expectHeld(160, 112);
+  });
+
+  it('a fallback that never reached the screen fixes no size', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+
+    // A transition renders the fallback and drops it: the old content stays
+    loads[2] = deferred();
+    const renders = dataRenders;
+    await act(async () =>
+      startTransition(() => emitRaw(slotSet(2, [slot(content(2))]))),
+    );
+    expect(dataRenders).toBeGreaterThan(renders);
+    expectContent();
+
+    await layout(120, 60);
+    await suspend(3);
+    expectHeld(120, 60);
+  });
+
   it('it comes back with its state', async () => {
     await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
     await layout(200, 112);
@@ -2953,7 +2988,7 @@ describe('custom elements v1: a component that suspends', () => {
       <React.StrictMode>{inHost(DataCard)}</React.StrictMode>,
     );
     await keepsItsSize();
-    // The double effect run leaves the held view registered
+    // The held size stays fixed, the double initialiser included
     await layout(160, 112);
     await show(3, { ...content(2), offer: offer({ token: 8 }) });
     expectHeld(200, 112);

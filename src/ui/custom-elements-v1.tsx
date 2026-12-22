@@ -5,6 +5,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import type { SlotContextV1, SlotOfferV1, SlotSetV1 } from '@adapty/core';
@@ -121,27 +122,19 @@ class SlotErrorBoundary extends React.Component<
 type Size = { width: number; height: number };
 
 /**
- * Suspense fallback of a slot: an empty view of the last content size, so the
- * slot does not shrink while React hides the content (`display: none`).
- * Nothing when no size is known.
+ * Suspense fallback of a slot: an empty view of the size the slot had when the
+ * fallback mounted, so the slot does not shrink while React hides the content
+ * (`display: none`). Nothing when no size was known.
  */
 const HeldContent: React.FC<{
-  size: React.RefObject<Size | null>;
-  held: React.RefObject<boolean>;
+  lastLayout: React.RefObject<Size | null>;
   maxWidth: number | undefined;
-}> = ({ size, held, maxWidth }) => {
-  useLayoutEffect(() => {
-    held.current = true;
-    return () => {
-      held.current = false;
-    };
-  }, [held]);
-
-  if (!size.current) return null;
-  const { width, height } = size.current;
-  return (
-    <View style={{ width: Math.min(width, maxWidth ?? Infinity), height }} />
-  );
+}> = ({ lastLayout, maxWidth }) => {
+  // Fixed until the unmount: the layouts of this view are recorded too
+  const [size] = useState(() => lastLayout.current);
+  if (!size) return null;
+  const width = Math.min(size.width, maxWidth ?? Infinity);
+  return <View style={{ width, height: size.height }} />;
 };
 
 type SlotProps = {
@@ -198,13 +191,12 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
     [viewId, handle, customType],
   );
 
-  // Last size of the content; the layout of the held view does not count
-  const contentSize = useRef<Size | null>(null);
-  const held = useRef(false);
+  // Every layout counts: RN sends no event for an unchanged frame, so content
+  // that comes back at the held frame reports nothing itself
+  const lastLayout = useRef<Size | null>(null);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
-    if (held.current) return;
     const { width, height } = event.nativeEvent.layout;
-    contentSize.current = { width, height };
+    lastLayout.current = { width, height };
   }, []);
 
   if (!offer) return null;
@@ -236,7 +228,7 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
         <SlotErrorBoundary onError={onRendererError}>
           <Suspense
             fallback={
-              <HeldContent size={contentSize} held={held} maxWidth={maxWidth} />
+              <HeldContent lastLayout={lastLayout} maxWidth={maxWidth} />
             }
           >
             <Component
