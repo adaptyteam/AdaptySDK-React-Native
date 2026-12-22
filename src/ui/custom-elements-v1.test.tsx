@@ -321,8 +321,13 @@ const reply = async (index: number, list: unknown) => {
   });
 };
 
+// `OVERFLOW` becomes the literal 1e400, which JSON.parse reads as Infinity
+const OVERFLOW = '@overflow';
 const emitRaw = (snapshot: unknown) => {
-  const raw = JSON.stringify({ id: EVENT, snapshot });
+  const raw = JSON.stringify({ id: EVENT, snapshot }).replace(
+    new RegExp(`"${OVERFLOW}"`, 'g'),
+    '1e400',
+  );
   mockListeners.get(EVENT)?.forEach(cb => cb(raw));
 };
 const emitSet = async (snapshot: unknown) => {
@@ -1548,15 +1553,6 @@ describe('custom elements v1: wire fixtures', () => {
       }),
     ],
     [
-      'a NaN binding',
-      s => ({
-        ...s,
-        slots: [
-          slot({ context: { ...baseSlot().context, bindings: { x: NaN } } }),
-        ],
-      }),
-    ],
-    [
       'an unknown asset type',
       s => ({
         ...s,
@@ -2362,6 +2358,48 @@ describe('custom elements v1: order and ownership', () => {
     await emitSet(slotSet(5, [slot()]));
     await emitSet(unreadable());
     expect(gets).toHaveLength(3);
+    expect(requests(SURRENDER)).toEqual([]);
+  });
+
+  it('an overflow number in an unknown field does not make a list malformed', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet({
+      ...slotSet(4, [
+        {
+          ...slot({ offer: offer({ token: 8 }) }),
+          future: OVERFLOW,
+        } as SlotRecordV1,
+      ]),
+      future: OVERFLOW,
+    });
+    expect(nativeIds()).toEqual(['h1:8']);
+    expect(mounts).toBe(1);
+    expect(requests(SURRENDER)).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('an overflow number in max_width is malformed', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet(
+      slotSet(4, [slot({ offer: offer({ max_width: OVERFLOW as never }) })]),
+    );
+    expect(nativeIds()).toEqual([]);
+    expect(requests(SURRENDER)).toEqual([{ method: SURRENDER, handle: 'h1' }]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  // No native encoder writes one: one odd value must not cost every slot
+  it('an overflow number in bindings reaches the component', async () => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    await emitSet(
+      slotSet(4, [
+        slot({
+          content_version: 2,
+          context: { ...baseSlot().context, bindings: { rating: OVERFLOW } },
+        }),
+      ]),
+    );
+    expect(lastProps().bindings).toEqual({ rating: Infinity });
     expect(requests(SURRENDER)).toEqual([]);
   });
 
