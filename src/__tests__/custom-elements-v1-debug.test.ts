@@ -202,6 +202,70 @@ describe('android debug latches', () => {
   });
 });
 
+describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
+  const source = code(read(file));
+
+  it('uses the minimal session contract', () => {
+    expect(source).not.toMatch(/session\??\.viewId/);
+    for (const gone of [
+      'beginBinding',
+      'mountPoint',
+      'releaseBinding',
+      'pending_sends',
+      'deadlines',
+      'sendQueue',
+      'readiness',
+    ]) {
+      expect(source).not.toContain(gone);
+    }
+    expect(source).toContain('"view_id"');
+  });
+
+  it('probes with a fresh view, only for a gone or closed host', () => {
+    expect(source).toContain('"child_removed"');
+    expect(source).toMatch(/session\.bind\([^\n]*(UIView\(\)|View\()/);
+    expect(source).not.toMatch(
+      /session\.bind\([^\n]*entry\.child(?!\.context)/,
+    );
+    expect(source).not.toMatch(/entry\.removed \|\|/);
+  });
+
+  it('clears everything held when the runtime closes, without replaying it', () => {
+    const closed =
+      source.match(/(func|fun) runtimeClosed\(\)[\s\S]*?\n {4}\}/)?.[0] ?? '';
+    for (const state of [
+      'bindHold',
+      'sampleDelay',
+      'snapshotDrop',
+      'heldBinds',
+      'heldSamples',
+    ]) {
+      expect(closed).toContain(state);
+    }
+    expect(closed).toMatch(/retired|debugDropRetired/);
+    expect(closed).not.toMatch(/release(Binds|Samples)|submit|\.close\(\)/);
+  });
+});
+
+describe('debug latches follow the runtime', () => {
+  it('are told when the runtime closes on both platforms', () => {
+    expect(code(read('ios/AdaptyCustomElementsV1.swift'))).toMatch(
+      /func closeRuntime\(\)[\s\S]*?AdaptyCustomElementsV1Debug\.runtimeClosed\(\)/,
+    );
+    expect(code(read(`${KOTLIN}/AdaptyCustomElementsV1.kt`))).toMatch(
+      new RegExp(
+        `fun closeRuntime\\(\\)[\\s\\S]*?${SEAM}\\?\\.runtimeClosed\\(\\)`,
+      ),
+    );
+  });
+
+  it('submit the first sample of a released bind at once on iOS', () => {
+    expect(code(read('ios/AdaptyCustomElementsV1.swift'))).toMatch(
+      /func bindReleased\([\s\S]*?sample\(entry\)[\s\S]*?\n {4}\}/,
+    );
+  });
+});
+
 describe('debug method and trace event names', () => {
   it('are the same on both platforms', () => {
     const swift = code(read(IOS_DEBUG));

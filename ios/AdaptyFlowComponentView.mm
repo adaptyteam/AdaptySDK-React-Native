@@ -60,7 +60,7 @@ NS_ASSUME_NONNULL_END
 }
 
 // Custom element slots are not mounted here: the flow adopts them inside its SwiftUI tree.
-// v1 slots ("<epoch>:<handle>:<token>") are adopted by their native lease; a stale one stays unbound.
+// v1 slots ("<epoch>:<handle>:<token>") are bound to their native slot; a stale one stays unbound.
 - (void)mountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
   if ([_wrapper mountCustomElementChild:childComponentView]) {
@@ -69,8 +69,8 @@ NS_ASSUME_NONNULL_END
   [super mountChildComponentView:childComponentView index:index];
 }
 
-// Idempotent: unbinds only if the lease still holds this exact child. The adapter is the only
-// remover: a late unmount must not pull the child out of a lease that adopted it since.
+// Idempotent: unbinds only the binding of this exact child. The adapter is the only remover: a late
+// unmount must not pull the child out of a slot that took it since.
 - (void)unmountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
   if ([_wrapper unmountCustomElementChild:childComponentView]) {

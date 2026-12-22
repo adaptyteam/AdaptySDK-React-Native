@@ -38,8 +38,8 @@ public final class AdaptyFlowWrapperView: UIView {
 
     private var setupScheduled = false
     private var setupTask: Task<Void, Never>?
-    // Custom elements v1: the setup owner of this host (one per native view) and the leases of its session
-    private var flowSetup: AdaptyPluginFlowSetup?
+    // Custom elements v1: the session of the current configuration and the children bound to its slots
+    private var session: (any PluginElementSession)?
     private var v1Host: AdaptyCustomElementsV1Host?
     private var isDisposed = false
 
@@ -69,10 +69,11 @@ public final class AdaptyFlowWrapperView: UIView {
     private func teardown() {
         setupTask?.cancel()
         setupTask = nil
-        // v1: leases first, then the session and the hosted elements of its configuration
+        // v1: bindings first, then the session and its slots
         v1Host?.close()
         v1Host = nil
-        flowSetup?.end()
+        session?.close()
+        session = nil
         cleanupChild()
     }
 
@@ -88,7 +89,7 @@ public final class AdaptyFlowWrapperView: UIView {
 
     /// `false` for a child that is not a v1 slot of this host: an ordinary flow keeps a child whose
     /// `nativeID` merely looks like a marker. A v1 slot is never mounted as a plain subview:
-    /// it is adopted by its lease, or left unbound (stale key, no session)
+    /// it is bound to its slot, or left unbound (stale key, no session)
     @objc(mountCustomElementChild:)
     public func mountCustomElementChild(_ child: UIView) -> Bool {
         guard isCustomElementHost, let marker = AdaptyCustomElementsV1.slotMarker(of: child) else { return false }
@@ -105,7 +106,7 @@ public final class AdaptyFlowWrapperView: UIView {
         if v1Host?.unmount(child) == true { return true }
         #if DEBUG
         AdaptyCustomElementsV1Debug.heldBindRemoved(child)
-        if debugRetired.contains(where: { $0.host.unmount(child) }) { return true }
+        if debugRetired.contains(where: { $0.unmount(child) }) { return true }
         #endif
         return swallowed
     }
@@ -130,22 +131,22 @@ public final class AdaptyFlowWrapperView: UIView {
     // MARK: - Slot conformance trace (debug builds only)
 
     /// Earlier incarnations kept open by `debugReplaceHost()` until `debugCloseRetired()`
-    private var debugRetired: [(host: AdaptyCustomElementsV1Host, setup: AdaptyPluginFlowSetup)] = []
+    private var debugRetired: [AdaptyCustomElementsV1Host] = []
 
     var debugHasHost: Bool { v1Host != nil && !isDisposed }
 
-    /// A new incarnation of this host under the same view id: its session fences the current one,
-    /// whose leases and setup end only on `debugCloseRetired()` (a late close)
+    /// A new incarnation of this host under the same view id: its session ends the current one at
+    /// once; the old host objects are kept for the late close of `debugCloseRetired()`
     func debugReplaceHost() -> [String: Any]? {
-        guard let host = v1Host, let setup = flowSetup, !isDisposed else { return nil }
-        debugRetired.append((host, setup))
+        guard let host = v1Host, !isDisposed else { return nil }
+        debugRetired.append(host)
         v1Host = nil
-        flowSetup = nil
+        session = nil
         setupView()
         return [
             "view_id": viewId as String,
             "retired_epoch": host.session.epoch,
-            "epoch": v1Host.map { $0.session.epoch as Any } ?? NSNull(),
+            "epoch": session.map { $0.epoch as Any } ?? NSNull(),
         ]
     }
 
@@ -154,21 +155,27 @@ public final class AdaptyFlowWrapperView: UIView {
     func debugCloseRetired() -> [Int64] {
         let retired = debugRetired
         debugRetired.removeAll()
-        retired.forEach { entry in
-            entry.host.close()
-            entry.setup.end()
+        retired.forEach { host in
+            host.close()
+            host.session.close()
         }
-        return retired.map { $0.host.session.epoch }
+        return retired.map(\.session.epoch)
+    }
+
+    /// The runtime is gone: forget the replaced incarnations without replaying their close
+    func debugDropRetired() {
+        debugRetired.removeAll()
     }
 
     func debugState() -> [String: Any]? {
         guard v1Host != nil || !debugRetired.isEmpty else { return nil }
         return [
             "view_id": viewId as String,
-            "epoch": v1Host.map { $0.session.epoch as Any } ?? NSNull(),
+            "epoch": session.map { $0.epoch as Any } ?? NSNull(),
+            "session_open": session?.isOpen ?? false,
             "bound": v1Host?.boundCount ?? 0,
-            "retired": debugRetired.map { entry -> [String: Any] in
-                ["epoch": entry.host.session.epoch, "bound": entry.host.boundCount]
+            "retired": debugRetired.map { host -> [String: Any] in
+                ["epoch": host.session.epoch, "session_open": host.session.isOpen, "bound": host.boundCount]
             },
         ]
     }
@@ -199,38 +206,14 @@ public final class AdaptyFlowWrapperView: UIView {
             return
         }
 
+        // v1: the session opens synchronously; a `nil` session (no types, no protocol) is the ordinary flow
         let types = Set(customElementTypes)
-        if !types.isEmpty, AdaptyCustomElementsV1.protocolVersion != nil {
-            setupV1(id: id, json: json, types: types, generation: generation)
-            return
-        }
-
-        setupTask = Task { @MainActor [weak self] in
-            do {
-                let config = try await AdaptyPlugin.getFlowViewConfiguration(
-                    withJson: json,
-                    customElementsResolver: nil
-                )
-
-                // The host may be dropped or reconfigured while awaiting
-                guard let self, self.isCurrentSetup(generation, id) else { return }
-                self.present(config, id: id)
-            } catch {
-                guard let self, self.isCurrentSetup(generation, id) else { return }
-                self.reportSetupError(error, id: id, json: json)
-            }
-        }
-    }
-
-    /// v1 setup: the session opens synchronously (its epoch fences the previous host of the view id);
-    /// a `nil` session is the ordinary flow
-    @available(iOS 16.0, *)
-    private func setupV1(id: String, json: String, types: Set<String>, generation: Int) {
-        let setup = flowSetup ?? AdaptyPluginFlowSetup()
-        flowSetup = setup
-        let ticket = setup.begin(viewId: id, types: types, protocol: AdaptyCustomElementsV1.protocolVersion)
-        if let session = setup.session {
-            v1Host = AdaptyCustomElementsV1Host(session: session)
+        let session = AdaptyCustomElementsV1.protocolVersion != nil
+            ? AdaptyPlugin.customElementSessions.open(viewId: id, types: types)
+            : nil
+        if let session {
+            self.session = session
+            v1Host = AdaptyCustomElementsV1Host(viewId: id, session: session)
             #if DEBUG
             AdaptyCustomElementsV1Debug.register(self)
             #endif
@@ -238,16 +221,21 @@ public final class AdaptyFlowWrapperView: UIView {
 
         setupTask = Task { @MainActor [weak self] in
             do {
-                // nil: the setup or this host is no longer current, nothing is registered
-                guard let config = try await setup.loadConfiguration(
-                    withJson: json,
-                    for: ticket,
-                    isHostCurrent: { [weak self] in self?.isCurrentSetup(generation, id) ?? false }
-                ) else { return }
-                guard let self, self.isCurrentSetup(generation, id) else { return }
+                let config: AdaptyUI.FlowConfiguration
+                if let session {
+                    config = try await AdaptyPlugin.getFlowViewConfiguration(
+                        withJson: json,
+                        customElementsResolver: session.resolver
+                    )
+                } else {
+                    config = try await AdaptyPlugin.getFlowViewConfiguration(withJson: json)
+                }
+
+                // The host may be dropped or reconfigured, the session ended while awaiting
+                guard let self, self.isCurrentSetup(generation, id), session?.isOpen != false else { return }
                 self.present(config, id: id)
             } catch {
-                guard let self, self.isCurrentSetup(generation, id), setup.isCurrent(ticket) else { return }
+                guard let self, self.isCurrentSetup(generation, id), session?.isOpen != false else { return }
                 self.reportSetupError(error, id: id, json: json)
             }
         }
@@ -296,22 +284,21 @@ public final class AdaptyFlowWrapperView: UIView {
 
     deinit {
         setupTask?.cancel()
-        // Paper has no invalidate; Fabric already closed it in dispose(). The setup owner has no
-        // deinit of its own: ending it here releases a session that dispose() did not reach
-        let (v1Host, flowSetup) = (self.v1Host, self.flowSetup)
-        if v1Host != nil || flowSetup != nil {
+        // Paper has no invalidate; Fabric already closed both in dispose()
+        let (v1Host, session) = (self.v1Host, self.session)
+        if v1Host != nil || session != nil {
             Task { @MainActor in
                 v1Host?.close()
-                flowSetup?.end()
+                session?.close()
             }
         }
         #if DEBUG
         let retired = debugRetired
         if !retired.isEmpty {
             Task { @MainActor in
-                retired.forEach { entry in
-                    entry.host.close()
-                    entry.setup.end()
+                retired.forEach { host in
+                    host.close()
+                    host.session.close()
                 }
             }
         }

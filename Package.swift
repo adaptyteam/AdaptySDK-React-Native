@@ -88,7 +88,6 @@ let package = Package(
             dependencies: [
                 .product(name: "Adapty", package: "AdaptySDK-iOS"),
                 .product(name: "AdaptyUI", package: "AdaptySDK-iOS"),
-                .product(name: "AdaptyUIBuilder", package: "AdaptySDK-iOS"),
                 .product(name: "AdaptyPlugin", package: "AdaptySDK-iOS"),
                 .product(name: "ReactHeaders", package: "ReactNative"),
                 .product(name: "ReactNativeHeaders", package: "ReactNative"),

@@ -236,17 +236,17 @@ public final class RNAdaptyImpl: NSObject {
             return
         }
         #endif
-        // Custom element calls keep the module queue's order up to the attachment FIFO: one hop to
-        // main, then a synchronous decode and enqueue (no per-call Task, no off-main decode).
-        // Results are never awaited in order, so pending sends overlap.
+        // Custom element calls keep the module queue's order: one hop to main, then a synchronous
+        // decode and dispatch (no per-call Task, no off-main decode).
         if AdaptyCustomElementsV1.orderedMethods.contains(method) {
             let json = Data(args.utf8)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    let known = AdaptyPlugin.executeCustomElementRequest(method: method, withJson: json) {
-                        completion($0.asAdaptyJsonString)
-                    }
-                    if !known { completion(AdaptyJsonData.failure(nil).asAdaptyJsonString) }
+                    let reply = AdaptyPlugin.executeCustomElementRequest(
+                        method: method,
+                        withJson: json
+                    )
+                    completion((reply ?? .failure(nil)).asAdaptyJsonString)
                 }
             }
             return

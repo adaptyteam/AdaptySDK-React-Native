@@ -1,8 +1,6 @@
 #if DEBUG
 import UIKit
-import AdaptyPlugin
 @_spi(AdaptyCustomElementsHosting) import AdaptyPlugin
-@_spi(AdaptyCustomElementsHosting) import AdaptyUIBuilder
 
 // Debug builds only: latches of the slot conformance trace (design input §4) and the trace stream to JS.
 // Driven by RNAdapty.handle("adapty_debug_custom_elements", {"command": ...}). Main thread only.
@@ -10,12 +8,14 @@ import AdaptyPlugin
 // Commands (`view_id` limits a latch to one view, `epoch` a bind latch to one epoch; absent matches all):
 // - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
 // - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
-//   Fabric removes while held stays queued: its release probes native with the old key (expected `rejected`)
+//   Fabric removes while held stays queued: its release reports `child_removed` without a bind. A gone or
+//   closed host probes native with the old key and a fresh view (expected `rejected`)
 // - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
 // - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
-// - replace_host {view_id}: a new host incarnation under the same view id; the old one stays open
+// - replace_host {view_id}: a new host incarnation under the same view id; its session ends the old one
 // - close_retired {view_id?}: the late close of the replaced incarnations
 // - state (RN-held state plus a plugin readout), reset (release everything held, close retired, disarm)
+// A closed runtime disarms the latches and drops everything held without replaying it.
 
 @MainActor
 enum AdaptyCustomElementsV1Debug {
@@ -37,6 +37,7 @@ enum AdaptyCustomElementsV1Debug {
     @MainActor
     private final class HeldBind {
         weak var host: AdaptyCustomElementsV1Host?
+        let viewId: String
         let session: any PluginElementSession
         let child: UIView
         let marker: AdaptyCustomElementsV1.SlotMarker
@@ -44,12 +45,11 @@ enum AdaptyCustomElementsV1Debug {
 
         init(host: AdaptyCustomElementsV1Host, child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) {
             self.host = host
+            viewId = host.viewId
             session = host.session
             self.child = child
             self.marker = marker
         }
-
-        var viewId: String { session.viewId }
     }
 
     private struct HeldSample {
@@ -79,15 +79,14 @@ enum AdaptyCustomElementsV1Debug {
         child: UIView,
         marker: AdaptyCustomElementsV1.SlotMarker
     ) -> Bool {
-        let viewId = host.session.viewId
+        let viewId = host.viewId
         guard bindHold?.matches(viewId, epoch: marker.key.epoch) == true else { return false }
         heldBinds.append(HeldBind(host: host, child: child, marker: marker))
         event("v1_debug_bind_held", viewId: viewId, key: marker.key, ["token": marker.token, "child": child.tag])
         return true
     }
 
-    /// Fabric removed a child whose bind is still queued: it stays queued, and its release only
-    /// probes native with the old key
+    /// Fabric removed a child whose bind is still queued: it stays queued and is never bound
     static func heldBindRemoved(_ child: UIView) {
         for held in heldBinds where held.child === child && !held.removed {
             held.removed = true
@@ -123,6 +122,15 @@ enum AdaptyCustomElementsV1Debug {
 
     static func register(_ wrapper: AdaptyFlowWrapperView) {
         wrappers.add(wrapper)
+    }
+
+    static func runtimeClosed() {
+        bindHold = nil
+        sampleDelay = nil
+        snapshotDrop = nil
+        heldBinds.removeAll()
+        heldSamples.removeAll()
+        liveWrappers().forEach { $0.debugDropRetired() }
     }
 
     // MARK: - Commands
@@ -180,11 +188,11 @@ enum AdaptyCustomElementsV1Debug {
         return held.map { entry in
             let host = entry.host
             let outcome: String
-            if entry.removed || host == nil || host?.isClosed == true {
-                // Only native's answer to the old key matters
-                outcome = probe(entry)
+            if let host, !host.isClosed {
+                // Fabric may already reuse a removed child: it is never bound
+                outcome = entry.removed ? "child_removed" : host.bindReleased(entry.child, marker: entry.marker)
             } else {
-                outcome = host?.bindReleased(entry.child, marker: entry.marker) ?? "host_gone"
+                outcome = probe(entry)
             }
             let fields = fields(viewId: entry.viewId, key: entry.marker.key, [
                 "token": entry.marker.token, "child": entry.child.tag, "outcome": outcome,
@@ -198,8 +206,8 @@ enum AdaptyCustomElementsV1Debug {
 
     /// `rejected` is the expected answer; an accepted late bind is released at once and reported
     private static func probe(_ entry: HeldBind) -> String {
-        guard let lease = entry.session.beginBinding(entry.marker.key, child: entry.child) else { return "rejected" }
-        lease.releaseBinding()
+        guard let binding = entry.session.bind(entry.marker.key, child: UIView()) else { return "rejected" }
+        binding.unbind()
         return "accepted_late"
     }
 
@@ -260,41 +268,29 @@ enum AdaptyCustomElementsV1Debug {
         ]
     }
 
-    /// Best-effort readout of the plugin's session registry (Mirror over AdaptyPlugin / UIBuilder
-    /// internals; `null` fields when a name changed): routes (each retains its last published set),
-    /// subscriptions, a pending publication frame, and per session its attachments, pending sends
-    /// and armed readiness deadlines.
+    /// Best-effort readout of the plugin's session registry (Mirror over AdaptyPlugin internals;
+    /// `null` fields when a name changed): routes (each retains its last published set),
+    /// subscriptions, a pending publication frame, and per session its attachments.
     private static func pluginState() -> [String: Any] {
         let sessions: Any = AdaptyPlugin.customElementSessions
         let routes = mirrorChild(sessions, "routes")
         let routeValues = routes.map { dictionaryValues($0) } ?? []
         var perSession: [[String: Any]] = []
-        var totals = (attachments: 0, sends: 0, deadlines: 0)
+        var attachments = 0
         for route in routeValues {
             guard let session = mirrorChild(route, "session") as? any PluginElementSession else { continue }
-            let entries = mirrorChild(session, "entries").map { dictionaryValues($0) } ?? []
-            var sends = 0
-            var deadlines = 0
-            for entry in entries {
-                guard let attachment = mirrorChild(entry, "attachment") else { continue }
-                sends += mirrorChild(attachment, "sendQueue").flatMap { mirrorChild($0, "entries") }.map { Mirror(reflecting: $0).children.count } ?? 0
-                if mirrorChild(attachment, "readiness").flatMap({ mirrorChild($0, "cancelDeadline") }) != nil { deadlines += 1 }
-            }
-            totals.attachments += entries.count
-            totals.sends += sends
-            totals.deadlines += deadlines
+            let count = mirrorChild(session, "entries").map { dictionaryValues($0).count } ?? 0
+            attachments += count
             perSession.append([
-                "view_id": session.viewId, "epoch": session.epoch, "open": session.isOpen,
-                "attachments": entries.count, "pending_sends": sends, "deadlines": deadlines,
+                "view_id": orNull(mirrorChild(route, "viewId")), "epoch": session.epoch, "open": session.isOpen,
+                "attachments": count,
             ])
         }
         return [
             "routes": orNull(routes.map { Mirror(reflecting: $0).children.count }),
             "subscriptions": orNull(mirrorChild(sessions, "subscriptions").map { Mirror(reflecting: $0).children.count }),
             "frame_pending": mirrorChild(sessions, "cancelFrame") != nil,
-            "attachments": totals.attachments,
-            "pending_sends": totals.sends,
-            "deadlines": totals.deadlines,
+            "attachments": attachments,
             "sessions": perSession,
         ]
     }

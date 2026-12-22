@@ -1,6 +1,6 @@
 /**
  * Pins the native side of custom elements v1: the RN adapters only bind Fabric
- * children to native slot leases (sizing policy, offers and the slot
+ * children to native slots (sizing policy, offers and the slot
  * lifetime live in the native SDK), and the protocol constant is exported.
  */
 import fs from 'fs';
@@ -23,16 +23,27 @@ const ADAPTERS = [
 describe.each(ADAPTERS)('$platform v1 adapter', ({ file }) => {
   const source = code(read(file));
 
-  it('binds through the lease API', () => {
+  it('binds through the minimal session contract', () => {
     for (const call of [
-      'beginBinding(',
-      '.mountPoint',
-      '.didMount()',
+      'session.bind(',
+      '.isBound',
       '.submitMeasuredSize(',
-      '.releaseBinding()',
+      '.unbind()',
     ]) {
       expect(source).toContain(call);
     }
+    for (const gone of [
+      'beginBinding',
+      'mountPoint',
+      'didMount()',
+      'releaseBinding',
+    ]) {
+      expect(source).not.toContain(gone);
+    }
+  });
+
+  it('keeps the view id of its own, which the session no longer has', () => {
+    expect(source).not.toMatch(/session\??\.viewId/);
   });
 
   it('owns no sizing policy and no legacy sync', () => {
@@ -68,17 +79,29 @@ describe('android v1 wiring', () => {
     );
   });
 
-  it('opens the session through the plugin facade with the exported protocol', () => {
-    expect(manager).toContain(
-      'openForSetup(setup.viewId, setup.types, AdaptyCustomElementsV1.protocol)',
-    );
-    // The session overload of the plugin setup; it records and closes the session
+  it('closes the previous session, then opens one for the declared types', () => {
+    const setup =
+      manager.match(/private fun setupView\([\s\S]*?\n {4}\}/)?.[0] ?? '';
+    const order = [
+      'state.v1?.close()',
+      'state.session?.close()',
+      '?.open(viewId, setup.types)',
+      'CustomElementsV1Host(viewId, session)',
+      'setupFlowView(',
+    ].map(call => setup.indexOf(call));
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(manager).not.toContain('openForSetup');
+  });
+
+  it('sets up every flow through one call that follows the session', () => {
+    expect(manager.match(/flowUiManager\.setupFlowView\(/g)).toHaveLength(1);
     expect(manager).toMatch(
-      /setupFlowView\(\s*view,\s*activityOwner,\s*setup\.flowJson,\s*viewId,\s*session,/,
+      /setupFlowView\(\s*view,\s*activityOwner,\s*setup\.flowJson,\s*viewId,\s*onEvent,\s*session\?\.resolver,\s*\{ token\.isActive && session\?\.isOpen != false \},\s*\)/,
     );
   });
 
-  it('closes the session and releases the leases on drop, before clearFlowView', () => {
+  it('releases the bindings and closes the session on drop, before clearFlowView', () => {
     const drop =
       manager.match(/override fun onDropViewInstance[\s\S]*?\n {4}\}/)?.[0] ??
       '';
@@ -127,30 +150,58 @@ describe('ios v1 wiring', () => {
     expect(adapter).toContain('customElementSessions.closeRuntime()');
   });
 
+  it('uses AdaptyPlugin only, not the UIBuilder module', () => {
+    const files = fs
+      .readdirSync(path.join(ROOT, 'ios'))
+      .filter(name => /\.(swift|mm|m|h)$/.test(name));
+    for (const file of files) {
+      expect(read(`ios/${file}`)).not.toContain('AdaptyUIBuilder');
+    }
+    expect(read('Package.swift')).not.toContain('"AdaptyUIBuilder"');
+  });
+
   it('declares the slot-set event, delivered outside the pending queue', () => {
     expect(impl).toContain('"flow_view_custom_elements_changed"');
     expect(impl).not.toMatch(/emitPluginEvent\([^)]*CustomElementsChanged/);
   });
 
-  it('opens the session through the plugin setup owner with the exported protocol', () => {
-    expect(wrapper).toContain('AdaptyPluginFlowSetup()');
+  it('opens its own session and loads with the session resolver', () => {
+    expect(wrapper).not.toContain('AdaptyPluginFlowSetup');
     expect(wrapper).toMatch(
-      /\.begin\(viewId: id, types: types, protocol: AdaptyCustomElementsV1\.protocolVersion\)/,
+      /customElementSessions\.open\(viewId: id, types: types\)/,
+    );
+    expect(wrapper).toContain(
+      'AdaptyCustomElementsV1Host(viewId: id, session: session)',
     );
     expect(wrapper).toMatch(
-      /\.loadConfiguration\(\s*withJson: json,\s*for: ticket,/,
+      /getFlowViewConfiguration\(\s*withJson: json,\s*customElementsResolver: session\.resolver\s*\)/,
     );
+    // An ordinary flow uses the public overload
+    expect(wrapper).toMatch(/getFlowViewConfiguration\(withJson: json\)/);
+    expect(wrapper).not.toContain('customElementsResolver: nil');
   });
 
-  it('releases the leases, then ends the setup on drop and re-setup', () => {
+  it('presents or reports only for a current setup with an open session', () => {
+    const load = wrapper.match(/setupTask = Task[\s\S]*?\n {8}\}\n/)?.[0] ?? '';
+    const [success = '', failure = ''] = load.split('catch');
+    const guard =
+      /isCurrentSetup\(generation, id\), session\?\.isOpen != false else \{ return \}\s+self\./;
+    expect(success).toMatch(guard);
+    expect(success).toContain('self.present(');
+    expect(failure).toMatch(guard);
+    expect(failure).toContain('self.reportSetupError(');
+  });
+
+  it('releases the bindings, then closes the session on drop and re-setup', () => {
     const teardown =
       wrapper.match(/private func teardown\(\)[\s\S]*?\n {4}\}/)?.[0] ?? '';
-    const order = ['v1Host?.close()', 'flowSetup?.end()'].map(call =>
+    const order = ['v1Host?.close()', 'session?.close()'].map(call =>
       teardown.indexOf(call),
     );
     expect(order.every(index => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(wrapper).toMatch(/deinit[\s\S]*\.end\(\)/);
+    expect(wrapper).toMatch(/private func setupView\(\)[\s\S]*?teardown\(\)/);
+    expect(wrapper).toMatch(/deinit[\s\S]*session\?\.close\(\)/);
   });
 
   it('keeps RN-to-attachment order: one main hop, synchronous decode and enqueue, no per-call Task', () => {
@@ -160,12 +211,19 @@ describe('ios v1 wiring', () => {
     const ordered = handle.slice(from, handle.lastIndexOf('Task {'));
     expect(ordered).toMatch(/orderedMethods\.contains\(method\)/);
     expect(ordered).toMatch(
-      /DispatchQueue\.main\.async[\s\S]*MainActor\.assumeIsolated[\s\S]*AdaptyPlugin\.executeCustomElementRequest\(method: method/,
+      /DispatchQueue\.main\.async[\s\S]*MainActor\.assumeIsolated[\s\S]*AdaptyPlugin\.executeCustomElementRequest\(\s*method: method/,
     );
-    expect(ordered).not.toMatch(/\bTask\b/);
-    expect(adapter).toMatch(
-      /orderedMethods[\s\S]*methodSubscribe[\s\S]*methodUnsubscribe[\s\S]*methodSend[\s\S]*methodSurrender/,
-    );
+    expect(ordered.match(/DispatchQueue/g)).toHaveLength(1);
+    expect(ordered).not.toMatch(/\bTask\b|\bawait\b/);
+    for (const method of [
+      'adapty_ui_subscribe_custom_elements',
+      'adapty_ui_unsubscribe_custom_elements',
+      'adapty_ui_send_custom_element_message',
+      'adapty_ui_surrender_custom_element',
+    ]) {
+      expect(adapter).toContain(`"${method}"`);
+    }
+    expect(adapter).not.toContain('SlotWire');
   });
 
   it('orders the DEBUG trace latch call on the same main queue hop', () => {

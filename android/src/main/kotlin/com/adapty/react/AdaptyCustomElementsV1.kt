@@ -20,7 +20,7 @@ import org.json.JSONObject
 
 // Custom elements wire v1 (experimental), Fabric only: the native SDK owns the slots, their
 // sizing and lifetime. RN renders one <View nativeID="<epoch>:<handle>:<token>"> per slot of the
-// snapshot; this adapter binds it to the slot's native lease and reports its committed size.
+// snapshot; this adapter binds it to its native slot and reports its committed size.
 
 private const val TELEMETRY_TAG = "AdaptyCustomElements"
 private val HANDLE = Regex("^[A-Za-z0-9_-]{1,64}$")
@@ -47,6 +47,7 @@ internal object AdaptyCustomElementsV1 {
     /** The JS runtime is gone: subscriptions and sessions end, live occurrences fall back */
     fun closeRuntime() {
         val close = {
+            customElementsV1DebugHooks?.runtimeClosed()
             runCatching { sessions()?.closeRuntime() }
                 .onFailure { Log.w(TELEMETRY_TAG, "closeRuntime failed", it) }
             Unit
@@ -71,13 +72,14 @@ internal fun slotMarkerV1(view: View): SlotMarkerV1? {
 }
 
 /**
- * Fabric children of one host incarnation bound to their native slot leases. Main thread only.
+ * Fabric children of one host incarnation bound to their native slots. Main thread only.
  *
- * A child is adopted into the lease's mount point on insertion and released on its exact removal.
+ * A child is bound into its slot on insertion and unbound on its exact removal.
  * Its frame and applied token are sampled after every Fabric mount batch and once on the frame
  * after the bind (a pending attach queue drains without a mount completion).
  */
 internal class CustomElementsV1Host(
+    val viewId: String,
     val session: PluginElementSession,
     private val postFrame: (() -> Unit) -> (() -> Unit) = ::postNextFrame,
 ) {
@@ -85,7 +87,7 @@ internal class CustomElementsV1Host(
 
     private data class Sample(val width: Int, val height: Int, val token: Long)
 
-    private class Bound(val child: View, val key: SlotKey, val lease: AdaptySlotBinding) {
+    private class Bound(val child: View, val key: SlotKey, val binding: AdaptySlotBinding) {
         var last: Sample? = null
         var sampled = false
         var cancelFirstSample: (() -> Unit)? = null
@@ -111,27 +113,12 @@ internal class CustomElementsV1Host(
 
     /** `true` once bound; the debug trace replays a held bind through it */
     fun bind(child: View, marker: SlotMarkerV1): Boolean {
-        val lease = session.beginBinding(marker.key, child)
-        if (lease == null) {
+        val binding = session.bind(marker.key, child)
+        if (binding == null) {
             telemetry("v1_bind_rejected") { fields(marker.key).put("token", marker.token).put("child", child.id) }
             return false
         }
-        val mountPoint = lease.mountPoint
-        val inserted = try {
-            (child.parent as? ViewGroup)?.removeView(child)
-            mountPoint.addView(child)
-            child.parent === mountPoint
-        } catch (e: Exception) {
-            Log.w(TELEMETRY_TAG, "custom element slot insertion failed", e)
-            false
-        }
-        if (!inserted) {
-            lease.releaseBinding()
-            telemetry("v1_bind_failed") { fields(marker.key).put("token", marker.token).put("child", child.id) }
-            return false
-        }
-        lease.didMount()
-        val entry = Bound(child, marker.key, lease)
+        val entry = Bound(child, marker.key, binding)
         bound += entry
         telemetry("v1_bind") { fields(marker.key).put("token", marker.token).put("child", child.id) }
         entry.cancelFirstSample = postFrame {
@@ -153,7 +140,7 @@ internal class CustomElementsV1Host(
         bound.toList().forEach { sample(it, Source.MOUNT) }
     }
 
-    /** Releases every lease; later mounts bind nothing. The session is closed by its owner. */
+    /** Unbinds every child; later mounts bind nothing. The view manager closes the session. */
     fun close() {
         if (isClosed) return
         isClosed = true
@@ -165,19 +152,17 @@ internal class CustomElementsV1Host(
     private fun release(entry: Bound) {
         entry.cancelFirstSample?.invoke()
         entry.cancelFirstSample = null
-        val child = entry.child
-        if (child.parent === entry.lease.mountPoint) entry.lease.mountPoint.removeView(child)
-        entry.lease.releaseBinding()
+        entry.binding.unbind()
         telemetry("v1_unbind") { fields(entry.key) }
     }
 
     // The committed frame and the token it was laid out for (one commit: Fabric applies props
-    // before layout). Native ignores a stale lease, so this only skips unchanged samples.
+    // before layout). Native ignores a stale binding, so this only skips unchanged samples.
     private fun sample(entry: Bound, source: Source) {
         entry.sampled = true
         val child = entry.child
-        // Revoked by native (attachment ended): nothing to report
-        if (child.parent !== entry.lease.mountPoint) return
+        // Revoked by native (slot ended or rebound): nothing to report
+        if (!entry.binding.isBound) return
         val width = child.width
         val height = child.height
         // Origin first, before the comparison: the same offset arriving twice is corrected twice
@@ -197,15 +182,15 @@ internal class CustomElementsV1Host(
             fields(entry.key).put("source", source.wire).put("token", token).put("w", width).put("h", height)
                 .put("lw", (width / density).toDouble()).put("lh", (height / density).toDouble())
         }
-        val lease = entry.lease
-        if (customElementsV1DebugHooks?.holdsSample(this, entry.key, token, width, height, density) { lease.submitMeasuredSize(width, height, token) } == true) return
-        entry.lease.submitMeasuredSize(width, height, token)
+        val binding = entry.binding
+        if (customElementsV1DebugHooks?.holdsSample(this, entry.key, token, width, height, density) { binding.submitMeasuredSize(width, height, token) } == true) return
+        binding.submitMeasuredSize(width, height, token)
     }
 
     private fun find(child: View): Bound? = bound.firstOrNull { it.child === child }
 
     private fun fields(key: SlotKey): JSONObject =
-        JSONObject().put("view_id", session.viewId).put("epoch", key.epoch).put("handle", key.handle)
+        JSONObject().put("view_id", viewId).put("epoch", key.epoch).put("handle", key.handle)
 }
 
 private fun postNextFrame(block: () -> Unit): () -> Unit {

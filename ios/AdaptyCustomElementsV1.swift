@@ -1,10 +1,9 @@
 import UIKit
 @_spi(AdaptyCustomElementsHosting) import AdaptyPlugin
-@_spi(AdaptyCustomElementsHosting) import AdaptyUIBuilder
 
 // Custom elements wire v1 (experimental), Fabric only: the native SDK owns the slots, their
 // sizing and lifetime. RN renders one <View nativeID="<epoch>:<handle>:<token>"> per slot of the
-// snapshot as a child of AdaptyFlowView; this adapter binds it to the slot's native lease and
+// snapshot as a child of AdaptyFlowView; this adapter binds it to its native slot and
 // reports its committed size with the offer token it was laid out for.
 
 /// Debug-level telemetry; the message is built only when the level is enabled
@@ -32,11 +31,15 @@ enum AdaptyCustomElementsV1 {
 
     /// Methods that enter through `AdaptyPlugin.executeCustomElementRequest` (ordered, synchronous on main)
     nonisolated static let orderedMethods: Set<String> = [
-        SlotWire.methodSubscribe, SlotWire.methodUnsubscribe, SlotWire.methodSend, SlotWire.methodSurrender,
+        "adapty_ui_subscribe_custom_elements", "adapty_ui_unsubscribe_custom_elements",
+        "adapty_ui_send_custom_element_message", "adapty_ui_surrender_custom_element",
     ]
 
     /// The JS runtime is gone: subscriptions and sessions end, live occurrences fall back
     static func closeRuntime() {
+        #if DEBUG
+        AdaptyCustomElementsV1Debug.runtimeClosed()
+        #endif
         AdaptyPlugin.customElementSessions.closeRuntime()
     }
 
@@ -74,9 +77,9 @@ enum AdaptyCustomElementsV1 {
     }
 }
 
-/// Fabric children of one host incarnation bound to their native slot leases. Main thread only.
+/// Fabric children of one host incarnation bound to their native slots. Main thread only.
 ///
-/// A child is adopted into the lease's mount point on insertion and released on its exact removal.
+/// A child is bound into its slot on insertion and unbound on its exact removal.
 /// Its committed size and applied token are sampled after every Fabric mounting transaction.
 @MainActor
 final class AdaptyCustomElementsV1Host {
@@ -88,16 +91,17 @@ final class AdaptyCustomElementsV1Host {
     private final class Bound {
         let child: UIView
         let key: SlotKey
-        let lease: any AdaptySlotBinding
+        let binding: any PluginElementBinding
         var last: Sample?
 
-        init(child: UIView, key: SlotKey, lease: any AdaptySlotBinding) {
+        init(child: UIView, key: SlotKey, binding: any PluginElementBinding) {
             self.child = child
             self.key = key
-            self.lease = lease
+            self.binding = binding
         }
     }
 
+    let viewId: String
     let session: any PluginElementSession
     // By child identity, in bind order
     private var bound: [Bound] = []
@@ -105,7 +109,8 @@ final class AdaptyCustomElementsV1Host {
     private var sampleSerial = 0
     private(set) var isClosed = false
 
-    init(session: any PluginElementSession) {
+    init(viewId: String, session: any PluginElementSession) {
+        self.viewId = viewId
         self.session = session
     }
 
@@ -123,19 +128,11 @@ final class AdaptyCustomElementsV1Host {
     /// `true` once bound
     @discardableResult
     private func bind(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) -> Bool {
-        guard let lease = session.beginBinding(marker.key, child: child) else {
+        guard let binding = session.bind(marker.key, child: child) else {
             telemetry("v1_bind_rejected", fields(marker.key, ["token": marker.token, "child": child.tag]))
             return false
         }
-        let mountPoint = lease.mountPoint
-        mountPoint.addSubview(child)
-        guard child.superview === mountPoint else {
-            lease.releaseBinding()
-            telemetry("v1_bind_failed", fields(marker.key, ["token": marker.token, "child": child.tag]))
-            return false
-        }
-        lease.didMount()
-        bound.append(Bound(child: child, key: marker.key, lease: lease))
+        bound.append(Bound(child: child, key: marker.key, binding: binding))
         telemetry("v1_bind", fields(marker.key, ["token": marker.token, "child": child.tag]))
         return true
     }
@@ -145,7 +142,10 @@ final class AdaptyCustomElementsV1Host {
     func bindReleased(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) -> String {
         if isClosed { return "host_closed" }
         if find(child) != nil { return "already_bound" }
-        return bind(child, marker: marker) ? "bound" : "rejected"
+        guard bind(child, marker: marker), let entry = find(child) else { return "rejected" }
+        // No further Fabric transaction may come
+        sample(entry)
+        return "bound"
     }
     #endif
 
@@ -162,7 +162,7 @@ final class AdaptyCustomElementsV1Host {
         bound.forEach(sample)
     }
 
-    /// Releases every lease; later mounts bind nothing. The session is closed by its setup owner.
+    /// Unbinds every child; later mounts bind nothing. The wrapper closes the session.
     func close() {
         guard !isClosed else { return }
         isClosed = true
@@ -172,19 +172,18 @@ final class AdaptyCustomElementsV1Host {
     }
 
     private func release(_ entry: Bound) {
-        if entry.child.superview === entry.lease.mountPoint { entry.child.removeFromSuperview() }
-        entry.lease.releaseBinding()
+        entry.binding.unbind()
         telemetry("v1_unbind", fields(entry.key))
     }
 
     // The committed size and the token it was laid out for (Fabric applies props before layout in
-    // one transaction). Native ignores a stale lease, so this only skips unchanged samples.
+    // one transaction). Native ignores a stale binding, so this only skips unchanged samples.
     private func sample(_ entry: Bound) {
         let child = entry.child
-        // Revoked by native (attachment ended or rebound): nothing to report
-        guard child.superview === entry.lease.mountPoint else { return }
+        // Revoked by native (slot ended or rebound): nothing to report
+        guard entry.binding.isBound else { return }
         let size = child.bounds.size
-        // The mount point places the slot: Fabric's origin (e.g. `start: 0` under RTL) is reset
+        // The slot places the child: Fabric's origin (e.g. `start: 0` under RTL) is reset
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         if child.center != center {
             telemetry("v1_slot_origin", fields(entry.key, [
@@ -203,17 +202,17 @@ final class AdaptyCustomElementsV1Host {
             "lw": size.width, "lh": size.height,
         ]))
         #if DEBUG
-        let lease = entry.lease
+        let binding = entry.binding
         let token = marker.token
         if AdaptyCustomElementsV1Debug.holdsSample(
-            viewId: session.viewId,
+            viewId: viewId,
             key: entry.key,
             token: token,
             size: size,
-            submit: { lease.submitMeasuredSize(size, forOffer: token) }
+            submit: { binding.submitMeasuredSize(size, forOffer: token) }
         ) { return }
         #endif
-        entry.lease.submitMeasuredSize(size, forOffer: marker.token)
+        entry.binding.submitMeasuredSize(size, forOffer: marker.token)
     }
 
     private func find(_ child: UIView) -> Bound? {
@@ -221,7 +220,7 @@ final class AdaptyCustomElementsV1Host {
     }
 
     private func fields(_ key: SlotKey, _ extra: [String: Any] = [:]) -> [String: Any] {
-        var result: [String: Any] = ["view_id": session.viewId, "epoch": key.epoch, "handle": key.handle]
+        var result: [String: Any] = ["view_id": viewId, "epoch": key.epoch, "handle": key.handle]
         extra.forEach { result[$0] = $1 }
         return result
     }

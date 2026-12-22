@@ -42,4 +42,7 @@ internal interface CustomElementsV1DebugHooks {
 
     /** The flow view is dropped */
     fun viewDropped(view: FlowView)
+
+    /** The JS runtime is gone: forget the latches and everything held */
+    fun runtimeClosed()
 }

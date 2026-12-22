@@ -52,7 +52,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         var rerunPending = false
         /** Looks the owner up again on window attachment while a setup is pending, as dev's view.post */
         var attachRetry: View.OnAttachStateChangeListener? = null
-        /** v1: the plugin session this view opened (one host incarnation) and its Fabric child leases */
+        /** v1: the plugin session this view opened (one host incarnation) and its bound Fabric children */
         var session: PluginElementSession? = null
         var v1: CustomElementsV1Host? = null
         var token: SetupToken? = null
@@ -88,8 +88,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         // Retry and token closed first: late callbacks and re-attaches cannot set up or register anything
         state?.token?.close()
         state?.stopObserving?.invoke()
-        // v1: leases released, then the session ends (its attachments retire); clearFlowView then
-        // releases the kept hosted hosts
+        // v1: children unbound, then the session closes, which releases its slots
         state?.v1?.close()
         state?.session?.close()
         customElementsV1DebugHooks?.viewDropped(view)
@@ -192,12 +191,12 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         removed.forEach { unmountSlot(parent, it) }
     }
 
-    // Binds to the live slot lease of its key; a late insert of an old slot stays unbound
+    // Binds to the live slot of its key; a late insert of an old slot stays unbound
     private fun mountSlot(parent: FlowView, child: View) {
         states[parent]?.v1?.mount(child)
     }
 
-    // Idempotent: unbinds only if the lease still holds this exact child
+    // Idempotent: unbinds only the binding of this exact child
     private fun unmountSlot(parent: FlowView, child: View) {
         val state = states[parent] ?: return
         customElementsV1DebugHooks?.childRemoved(child)
@@ -250,38 +249,27 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
             Unit
         }
 
-        if (setup.types.isNotEmpty() && AdaptyCustomElementsV1.protocol != null) {
-            // v1 (JS reads the same protocol constant): the plugin owns the slots. No session
-            // (façade unavailable) is the ordinary flow
-            val session = AdaptyCustomElementsV1.sessions()
-                ?.openForSetup(setup.viewId, setup.types, AdaptyCustomElementsV1.protocol)
-            if (session != null) {
-                val v1 = CustomElementsV1Host(session)
-                state.session = session
-                state.v1 = v1
-                state.stopObserving = observeMounts(reactContext, v1::didMountItems)
-            }
-            flowUiManager.setupFlowView(
-                view,
-                activityOwner,
-                setup.flowJson,
-                viewId,
-                session,
-                onEvent,
-                { token.isActive },
-            )
-            return true
+        // v1 (JS reads the same protocol constant): the plugin owns the slots. No session (no types,
+        // no protocol, façade unavailable) is the ordinary flow; the app's global resolver applies
+        val session = if (AdaptyCustomElementsV1.protocol != null) {
+            AdaptyCustomElementsV1.sessions()?.open(viewId, setup.types)
+        } else {
+            null
         }
-
-        // Ordinary flow: no types, or a runtime without protocol v1; the app's global resolver applies
+        if (session != null) {
+            val v1 = CustomElementsV1Host(viewId, session)
+            state.session = session
+            state.v1 = v1
+            state.stopObserving = observeMounts(reactContext, v1::didMountItems)
+        }
         flowUiManager.setupFlowView(
             view,
             activityOwner,
             setup.flowJson,
             viewId,
             onEvent,
-            null,
-            { token.isActive },
+            session?.resolver,
+            { token.isActive && session?.isOpen != false },
         )
         return true
     }
