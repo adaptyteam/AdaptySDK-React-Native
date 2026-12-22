@@ -2709,6 +2709,24 @@ describe('custom elements v1: a component that suspends', () => {
     ]);
   };
 
+  // Styles of the held views rendered from now on, committed or not
+  const jsxRuntime =
+    jest.requireActual<typeof import('react/jsx-runtime')>('react/jsx-runtime');
+  let jsx: jest.SpyInstance | undefined;
+  const watchHeldRenders = () => {
+    jsx = jest.spyOn(jsxRuntime, 'jsx');
+    const { calls } = jsx.mock;
+    return () =>
+      calls
+        .filter(([type]) => type === 'View')
+        .map(([, props]) => (props as { style?: object } | null)?.style)
+        .filter(style => style !== undefined && 'height' in style);
+  };
+  afterEach(() => {
+    jsx?.mockRestore();
+    jsx = undefined;
+  });
+
   const layout = async (width: number, height: number) => {
     await act(async () => {
       const onLayout = slotNodes()[0]!.props['onLayout'] as
@@ -2861,17 +2879,61 @@ describe('custom elements v1: a component that suspends', () => {
     expectHeld(160, 112);
   });
 
+  it('an ordinary hold renders its view once', async () => {
+    await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
+    await layout(200, 112);
+    const heldRenders = watchHeldRenders();
+    await suspend(2);
+    expectHeld(200, 112);
+    expect(heldRenders()).toEqual([{ width: 200, height: 112 }]);
+  });
+
+  it('a fallback prepared in a hidden <Activity> takes the size when it is shown', async () => {
+    await mountWith(
+      id => slotSet(1, [slot()], id),
+      activity('visible', inHost(DataCard)),
+    );
+    await layout(200, 112);
+    await render(activity('hidden', inHost(DataCard)));
+    const heldRenders = watchHeldRenders();
+    await suspend(2);
+    expect(heldRenders()).toContainEqual({ width: 200, height: 112 });
+
+    // Was already queued when the tree was hidden
+    await layout(120, 112);
+    await render(activity('visible', inHost(DataCard)));
+    expectHeld(120, 112);
+  });
+
+  it('hiding and showing a held slot does not take the size again', async () => {
+    await mountWith(
+      id => slotSet(1, [slot()], id),
+      activity('visible', inHost(DataCard)),
+    );
+    await layout(200, 112);
+    await suspend(2);
+    const narrow = offer({ token: 8, max_width: 160 });
+    await show(3, { ...content(2), offer: narrow });
+    await layout(160, 112);
+    expectHeld(160, 112);
+
+    await render(activity('hidden', inHost(DataCard)));
+    await render(activity('visible', inHost(DataCard)));
+    await show(4, { ...content(2), offer: offer({ token: 9 }) });
+    expectHeld(200, 112);
+  });
+
   it('a fallback that never reached the screen fixes no size', async () => {
     await mountWith(id => slotSet(1, [slot()], id), inHost(DataCard));
     await layout(200, 112);
 
     // A transition renders the fallback and drops it: the old content stays
     loads[2] = deferred();
-    const renders = dataRenders;
+    const heldRenders = watchHeldRenders();
     await act(async () =>
       startTransition(() => emitRaw(slotSet(2, [slot(content(2))]))),
     );
-    expect(dataRenders).toBeGreaterThan(renders);
+    expect(heldRenders()).toContainEqual({ width: 200, height: 112 });
     expectContent();
 
     await layout(120, 60);

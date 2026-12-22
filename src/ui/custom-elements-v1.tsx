@@ -123,15 +123,23 @@ type Size = { width: number; height: number };
 
 /**
  * Suspense fallback of a slot: an empty view of the size the slot had when the
- * fallback mounted, so the slot does not shrink while React hides the content
- * (`display: none`). Nothing when no size was known.
+ * fallback was first shown, so the slot does not shrink while React hides the
+ * content (`display: none`). Nothing when no size was known.
  */
 const HeldContent: React.FC<{
   lastLayout: React.RefObject<Size | null>;
   maxWidth: number | undefined;
 }> = ({ lastLayout, maxWidth }) => {
-  // Fixed until the unmount: the layouts of this view are recorded too
-  const [size] = useState(() => lastLayout.current);
+  const [size, setSize] = useState(() => lastLayout.current);
+  // Rendered maybe long before it is shown (hidden Activity): taken once more
+  // then. Fixed after that, the layouts of this view are recorded too
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    if (shown.current) return;
+    shown.current = true;
+    setSize(lastLayout.current);
+  }, [lastLayout]);
+
   if (!size) return null;
   const width = Math.min(size.width, maxWidth ?? Infinity);
   return <View style={{ width, height: size.height }} />;
