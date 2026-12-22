@@ -114,6 +114,17 @@ describe('android v1 wiring', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it('continues the teardown when one release throws', () => {
+    expect(adapter).toMatch(
+      /runCatching \{ entry\.binding\.unbind\(\) \}\s*\.onFailure \{ Log\.w\(/,
+    );
+    const closes = manager.match(/session\?\.close\(\)/g) ?? [];
+    const guarded =
+      manager.match(/runCatching \{ state\??\.session\?\.close\(\) \}/g) ?? [];
+    expect(closes).toHaveLength(2);
+    expect(guarded).toHaveLength(2);
+  });
+
   it('samples bound slots after every Fabric mount batch', () => {
     expect(manager).toMatch(/didMountItems\(uiManager: UIManager\)/);
   });

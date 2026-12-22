@@ -69,8 +69,9 @@ NS_ASSUME_NONNULL_END
   [super mountChildComponentView:childComponentView index:index];
 }
 
-// Idempotent: unbinds only the binding of this exact child. The adapter is the only remover: a late
-// unmount must not pull the child out of a slot that took it since.
+// Idempotent: unbinds only the binding of this exact child. The SDK also removes a child when its
+// slot ends or is rebound; the adapter removes exactly its own, so a late unmount cannot pull a
+// child out of a slot that took it since.
 - (void)unmountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
   if ([_wrapper unmountCustomElementChild:childComponentView]) {

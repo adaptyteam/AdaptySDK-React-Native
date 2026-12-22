@@ -151,7 +151,9 @@ internal class CustomElementsV1Host(
     private fun release(entry: Bound) {
         entry.cancelFirstSample?.invoke()
         entry.cancelFirstSample = null
-        entry.binding.unbind()
+        // One failing release must not strand the other bindings and the session
+        runCatching { entry.binding.unbind() }
+            .onFailure { Log.w(TELEMETRY_TAG, "unbind failed", it) }
         telemetry("v1_unbind") { fields(entry.key) }
     }
 

@@ -49,6 +49,8 @@ export interface AdaptyCustomElementProps {
    * input). The SDK blocks touch, focus and accessibility of a disabled slot
    * (its slot view gets `pointerEvents="none"` and is hidden from
    * accessibility); reflect it in the controls (`editable`, `disabled`) too.
+   * On Android it can be `false` during a fade-in while `sendMessage` is still
+   * accepted: sending follows `ui_enabled`, not opacity.
    */
   enabled: boolean;
   /**
@@ -63,8 +65,11 @@ export interface AdaptyCustomElementProps {
    *
    * Resolves `true` when the SDK context of the slot took the message; the
    * SDK may still drop it. A send does not wait for the native bind.
-   * Resolves `false` when the element is disabled, after the slot or its
-   * mount has ended, or on any failure.
+   * Resolves `false` when the element does not accept commands, after the slot
+   * or its mount has ended, or on any failure. Commands follow `enabled` on
+   * iOS; on Android they follow `ui_enabled` of the element and its ancestors,
+   * not opacity, so a send during a fade-in is taken while `enabled` is still
+   * `false`.
    *
    * The callback belongs to the slot mount: it survives a same-key component
    * swap. Mount effects may send, also after `<Activity>` show and in both

@@ -189,12 +189,15 @@ enum AdaptyCustomElementsV1Debug {
         return held.map { entry in
             let host = entry.host
             let outcome: String
-            if let host, !host.isClosed, entry.session.isOpen {
+            if !entry.session.isOpen {
+                outcome = probe(entry)
+            } else if let host, !host.isClosed {
                 // Fabric may already reuse a removed child: it is never bound. No probe either: a probe
                 // of a live session could displace a live binding
                 outcome = entry.removed ? "child_removed" : host.bindReleased(entry.child, marker: entry.marker)
             } else {
-                outcome = probe(entry)
+                // Gone or closed says nothing about the session: no probe of a live one
+                outcome = host == nil ? "host_gone" : "host_closed"
             }
             let fields = fields(viewId: entry.viewId, key: entry.marker.key, [
                 "token": entry.marker.token, "child": entry.child.tag, "outcome": outcome,

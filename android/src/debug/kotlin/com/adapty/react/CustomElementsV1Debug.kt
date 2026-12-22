@@ -255,7 +255,10 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         held.forEach { entry ->
             val host = entry.host.get()
             val outcome = when {
-                host == null || host.isClosed || !entry.session.isOpen -> probe(entry)
+                !entry.session.isOpen -> probe(entry)
+                // Gone or closed says nothing about the session: no probe of a live one
+                host == null -> "host_gone"
+                host.isClosed -> "host_closed"
                 // Fabric may already reuse a removed child: it is never bound. No probe either: a probe
                 // of a live session could displace a live binding
                 entry.removed -> "child_removed"

@@ -3,6 +3,7 @@
 
 package com.adapty.react
 
+import android.util.Log
 import android.view.View
 import java.util.WeakHashMap
 import androidx.lifecycle.ViewModelStoreOwner
@@ -22,6 +23,8 @@ import com.facebook.react.uimanager.ViewGroupManager
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.modules.core.DeviceEventManagerModule
+
+private const val TAG = "AdaptyFlowView"
 
 @OptIn(UnstableReactNativeAPI::class)
 class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
@@ -90,7 +93,8 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state?.stopObserving?.invoke()
         // v1: children unbound, then the session closes, which releases its slots
         state?.v1?.close()
-        state?.session?.close()
+        runCatching { state?.session?.close() }
+            .onFailure { Log.w(TAG, "session close failed", it) }
         customElementsV1DebugHooks?.viewDropped(view)
         // Clears view model data and the platform view entry this view registered
         flowUiManager?.clearFlowView(view)
@@ -233,7 +237,8 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state.stopObserving = null
         state.v1?.close()
         state.v1 = null
-        state.session?.close()
+        runCatching { state.session?.close() }
+            .onFailure { Log.w(TAG, "session close failed", it) }
         state.session = null
         state.applied = setup
         val token = SetupToken().also { state.token = it }

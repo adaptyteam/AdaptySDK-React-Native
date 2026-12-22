@@ -230,12 +230,13 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
     expect(source).not.toMatch(/entry\.removed \|\|/);
   });
 
-  // A removed child of an ended session is probed too; `child_removed` is for a live one only
-  it('probes native once the held session has ended', () => {
+  // A removed child of an ended session is probed too. A host gone or closed says nothing about
+  // its session: a probe of a live one could displace a live binding
+  it('probes native only once the held session has ended', () => {
     const rule =
       file === IOS_DEBUG
-        ? /if let host, !host\.isClosed, entry\.session\.isOpen \{\s+outcome = entry\.removed \? "child_removed" : host\.bindReleased\([^\n]*\s+\} else \{\s+outcome = probe\(entry\)/
-        : /host == null \|\| host\.isClosed \|\| !entry\.session\.isOpen -> probe\(entry\)\s+entry\.removed -> "child_removed"/;
+        ? /if !entry\.session\.isOpen \{\s+outcome = probe\(entry\)\s+\} else if let host, !host\.isClosed \{\s+outcome = entry\.removed \? "child_removed" : host\.bindReleased\([^\n]*\s+\} else \{\s+outcome = host == nil \? "host_gone" : "host_closed"/
+        : /!entry\.session\.isOpen -> probe\(entry\)\s+host == null -> "host_gone"\s+host\.isClosed -> "host_closed"\s+entry\.removed -> "child_removed"/;
     expect(source).toMatch(rule);
     for (const field of [
       '"child_removed"',
