@@ -18,7 +18,6 @@ import {
   validateSlotSet,
   type SendCustomElementMessageRequest,
   type SlotContextV1,
-  type SlotFailure,
   type SlotOfferV1,
   type SlotRecordV1,
   type SlotSetV1,
@@ -114,9 +113,6 @@ const isCounter = (value: unknown): value is number =>
 const isWidth = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-const oneOf = (value: unknown, allowed: readonly string[]): boolean =>
-  typeof value === 'string' && allowed.includes(value);
-
 const parseJson = (raw: unknown): unknown => {
   if (typeof raw !== 'string') return raw;
   try {
@@ -162,36 +158,17 @@ const contextProblem = (context: unknown): string | null => {
 const offerProblem = (offer: unknown): string | null => {
   if (offer === null) return null;
   if (!isObject(offer)) return 'offer is not an object';
-  const { token, kind, max_width, proposed_height } = offer;
+  const { token, max_width, direction } = offer;
   if (!isCounter(token)) return 'invalid offer token';
-  if (!oneOf(kind, ['bootstrap', 'bounded', 'unbounded'])) {
-    return 'invalid offer kind';
-  }
-  // A number for bounded, null for bootstrap and unbounded
-  if (kind === 'bounded' ? !isWidth(max_width) : max_width !== null) {
-    return `invalid max_width for ${String(kind)}`;
-  }
-  if (
-    proposed_height !== undefined &&
-    proposed_height !== null &&
-    !isWidth(proposed_height)
-  ) {
-    return 'invalid proposed_height';
-  }
-  if (!oneOf(offer['width_source'], ['parent', 'content', 'unknown'])) {
-    return 'invalid width_source';
-  }
-  if (!oneOf(offer['height_policy'], ['content_advisory'])) {
-    return 'invalid height_policy';
-  }
-  if (!oneOf(offer['direction'], ['ltr', 'rtl'])) return 'invalid direction';
+  // null: unlimited or not offered yet
+  if (max_width !== null && !isWidth(max_width)) return 'invalid max_width';
+  if (direction !== 'ltr' && direction !== 'rtl') return 'invalid direction';
   return null;
 };
 
 const recordProblem = (record: unknown): string | null => {
   if (!isObject(record)) return 'slot is not an object';
-  const { handle, custom_type, custom_id, content_version, visibility } =
-    record;
+  const { handle, custom_type, custom_id, content_version } = record;
   if (typeof handle !== 'string' || !HANDLE.test(handle)) {
     return `invalid handle ${JSON.stringify(handle)}`;
   }
@@ -199,13 +176,6 @@ const recordProblem = (record: unknown): string | null => {
     return 'invalid custom_type or custom_id';
   }
   if (!isCounter(content_version)) return 'invalid content_version';
-  if (
-    !isObject(visibility) ||
-    typeof visibility['visible'] !== 'boolean' ||
-    typeof visibility['interactive'] !== 'boolean'
-  ) {
-    return 'invalid visibility';
-  }
   return contextProblem(record['context']) ?? offerProblem(record['offer']);
 };
 
@@ -272,11 +242,7 @@ const sameOffer = (a: SlotOfferV1 | null, b: SlotOfferV1 | null): boolean =>
   (a !== null &&
     b !== null &&
     a.token === b.token &&
-    a.kind === b.kind &&
     a.max_width === b.max_width &&
-    (a.proposed_height ?? null) === (b.proposed_height ?? null) &&
-    a.width_source === b.width_source &&
-    a.height_policy === b.height_policy &&
     a.direction === b.direction);
 
 const shareRecord = (old: SlotRecordV1, next: SlotRecordV1): SlotRecordV1 => {
@@ -290,19 +256,8 @@ const shareRecord = (old: SlotRecordV1, next: SlotRecordV1): SlotRecordV1 => {
   const context =
     old.content_version === next.content_version ? old.context : next.context;
   const offer = sameOffer(old.offer, next.offer) ? old.offer : next.offer;
-  const visibility =
-    old.visibility.visible === next.visibility.visible &&
-    old.visibility.interactive === next.visibility.interactive
-      ? old.visibility
-      : next.visibility;
-  if (
-    context === old.context &&
-    offer === old.offer &&
-    visibility === old.visibility
-  ) {
-    return old;
-  }
-  return { ...next, context, offer, visibility };
+  if (context === old.context && offer === old.offer) return old;
+  return { ...next, context, offer };
 };
 
 /**
@@ -361,18 +316,13 @@ const unsubscribe = (subscriptionId: string): void => {
   );
 };
 
-const surrender = (
-  viewId: string,
-  epoch: number,
-  handle: string,
-  reason: SlotFailure,
-): void => {
+// The wire carries no reason: callers log the cause
+const surrender = (viewId: string, epoch: number, handle: string): void => {
   const body: SurrenderCustomElementRequest = {
     method: SURRENDER,
     view_id: viewId,
     epoch,
     handle,
-    reason,
   };
   call(SURRENDER, body).catch(error =>
     Log.warn(
@@ -409,15 +359,14 @@ async function sendSlotMessage(
     } satisfies Omit<SendCustomElementMessageRequest, 'payload'> & {
       payload: AdaptyFlowMessage;
     };
-    const success = await call(SEND, body);
-    const status = isObject(success) ? success['status'] : undefined;
-    log.success(() => ({ viewId, handle, status }));
-    trace({ ...traced, status: typeof status === 'string' ? status : null });
-    // Only `accepted` means native took the message for dispatch
-    return status === 'accepted';
+    // `true`: native took the message for dispatch
+    const accepted = (await call(SEND, body)) === true;
+    log.success(() => ({ viewId, handle, accepted }));
+    trace({ ...traced, accepted });
+    return accepted;
   } catch (error) {
     log.failed(() => ({ viewId, handle, error }));
-    trace({ ...traced, status: null, error: String(error) });
+    trace({ ...traced, accepted: null, error: String(error) });
     return false;
   } finally {
     if (__DEV__) pendingSends -= 1;
@@ -439,15 +388,15 @@ export type CustomElementsTraceDelivery = {
   problem?: string;
 };
 
-/** A slot send and the native status it settled with (`null`: the call failed). @internal */
+/** A slot send and the native answer it settled with. @internal */
 export type CustomElementsTraceSend = {
   type: 'send';
   viewId: string;
   epoch: number;
   handle: string;
   payload: AdaptyFlowMessage;
-  /** `accepted`, `detached`, `queue_full`, `timed_out`, `disabled`, … */
-  status: string | null;
+  /** `null`: the call failed */
+  accepted: boolean | null;
   error?: string;
 };
 
@@ -601,7 +550,7 @@ export function useSlotSubscription(
       last.rendered.slots.forEach(record => {
         if (record.offer === null) return;
         keys.add(slotKeyV1(epoch, record.handle));
-        surrender(viewId, epoch, record.handle, 'renderer_failed');
+        surrender(viewId, epoch, record.handle);
       });
       commit(last.set);
     };
@@ -847,7 +796,7 @@ const CustomElementSlotV1 = memo<SlotProps>(props => {
       );
       if (surrendered.current) return;
       surrendered.current = true;
-      surrender(viewId, epoch, handle, 'renderer_failed');
+      surrender(viewId, epoch, handle);
     },
     [viewId, epoch, handle, customType],
   );

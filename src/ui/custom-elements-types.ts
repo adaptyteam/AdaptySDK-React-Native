@@ -61,13 +61,12 @@ export interface AdaptyCustomElementProps {
    * Sends `customElementMsg` to the flow script on behalf of this element.
    * The message is serialised as JSON: `NaN` and `±Infinity` become `null`.
    *
-   * Resolves `true` when the SDK context of the bound slot took the message;
-   * the SDK may still drop it. Resolves `false` after the slot mount ended or
+   * Resolves `true` when the SDK context of the slot took the message; the
+   * SDK may still drop it. Resolves `false` after the slot mount ended or
    * on any failure.
    *
-   * A send issued before the native slot bind waits for it, up to 2 s, and
-   * keeps the request order. It resolves `false` if the slot detaches or is
-   * not bound in time.
+   * A send does not wait for the native bind; it resolves `false` when the
+   * element is disabled or its slot has ended.
    *
    * The callback belongs to the slot mount: it survives a same-key component
    * swap. Mount effects may send, also after `<Activity>` show and in both

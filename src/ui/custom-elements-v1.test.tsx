@@ -147,7 +147,7 @@ const mockHandle = jest.fn(
       case SEND:
         return sendResponse();
       case SURRENDER:
-        return Promise.resolve(JSON.stringify({ success: { applied: true } }));
+        return Promise.resolve(JSON.stringify({ success: true }));
       default:
         return Promise.resolve('{}');
     }
@@ -314,8 +314,7 @@ beforeEach(() => {
   mockGetConstants.mockClear();
   ($bridge.request as unknown as jest.Mock).mockClear();
   constants = { customElementsProtocol: 1 };
-  sendResponse = async () =>
-    JSON.stringify({ success: { status: 'accepted' } });
+  sendResponse = async () => JSON.stringify({ success: true });
   getModule.mockImplementation(() => ({
     handle: mockHandle,
     getConstants: mockGetConstants,
@@ -561,7 +560,6 @@ describe('custom elements v1: snapshot store', () => {
             view_id: hostViewId(),
             epoch: 1,
             handle: 'h1',
-            reason: 'renderer_failed',
           },
         ]);
         expect(nativeIds()).toEqual([]);
@@ -1014,7 +1012,6 @@ describe('custom elements v1: structure sharing', () => {
     expect(next.slots[0]).toBe(prev.slots[0]);
     expect(next.slots[1]).not.toBe(prev.slots[1]);
     expect(next.slots[1]!.offer).toBe(prev.slots[1]!.offer);
-    expect(next.slots[1]!.visibility).toBe(prev.slots[1]!.visibility);
 
     // Through the component: the unchanged element is not re-rendered
     const ByHandle: React.FC<AdaptyCustomElementProps> = props => {
@@ -1136,7 +1133,7 @@ describe('custom elements v1: slots', () => {
   });
 
   it('places the slot at the start with maxWidth and direction, never width or height', async () => {
-    await mountWith(id => fixtureSet('event-bootstrap-vs-unbounded', id));
+    await mountWith(id => fixtureSet('event-offer-unlimited', id));
     expect(slotNodes().map(node => node.props['style'])).toEqual([
       { position: 'absolute', start: 0, top: 0, direction: 'ltr' },
       { position: 'absolute', start: 0, top: 0, direction: 'rtl' },
@@ -1146,7 +1143,7 @@ describe('custom elements v1: slots', () => {
       { maxWidth: undefined },
     ]);
 
-    // bootstrap → bounded on the same handle: same slot, new cap
+    // unlimited → limited on the same handle: same slot, new cap
     const node = slotNodes()[0];
     await emitSet(slotSet(1, 5, [slot()]));
     expect(slotNodes()[0]).toBe(node);
@@ -1236,22 +1233,15 @@ describe('custom elements v1: sendMessage', () => {
     expect(requests(SEND)).toEqual([{ ...request, view_id: hostViewId() }]);
   });
 
-  it.each([
-    ['accepted', true],
-    ['detached', false],
-    ['disabled', false],
-    ['unavailable', false],
-    ['invalid', false],
-    ['timed_out', false],
-    ['queue_full', false],
-  ])(
-    'sendMessageMapsAcceptedToTrueOthersToFalse (%s)',
-    async (status, expected) => {
-      await mountWith(id => fixtureSet('event-first-offer', id));
-      sendResponse = async () => JSON.stringify({ success: { status } });
-      await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(expected);
-    },
-  );
+  it.each<[string, unknown, boolean]>([
+    ['true', true, true],
+    ['false', false, false],
+    ['a status object', { status: 'accepted' }, false],
+  ])('maps success %s', async (_name, success, expected) => {
+    await mountWith(id => fixtureSet('event-first-offer', id));
+    sendResponse = async () => JSON.stringify({ success });
+    await expect(lastProps().sendMessage({ a: 1 })).resolves.toBe(expected);
+  });
 
   it.each<[string, () => Promise<string>]>([
     [
@@ -1260,7 +1250,6 @@ describe('custom elements v1: sendMessage', () => {
     ],
     ['a rejected call', () => Promise.reject(new Error('native'))],
     ['a non-JSON response', async () => 'oops'],
-    ['success: true', async () => JSON.stringify({ success: true })],
   ])('resolves false on %s', async (_name, response) => {
     await mountWith(id => fixtureSet('event-first-offer', id));
     sendResponse = response;
@@ -1334,7 +1323,17 @@ describe('custom elements v1: renderer failure', () => {
   afterEach(() => consoleError.mockRestore());
 
   it('throwingComponentSurrenders', async () => {
+    const warn = jest.spyOn(Log, 'warn');
     await mountWith(id => slotSet(1, 1, [slot(), stars()], id), failing());
+
+    const details = warn.mock.calls.map(call => call[2]?.());
+    expect(details).toContainEqual(
+      expect.objectContaining({
+        handle: 'h1',
+        error: expect.objectContaining({ message: 'boom' }),
+      }),
+    );
+    warn.mockRestore();
 
     expect(requests(SURRENDER)).toEqual([
       {
@@ -1342,7 +1341,6 @@ describe('custom elements v1: renderer failure', () => {
         view_id: hostViewId(),
         epoch: 1,
         handle: 'h1',
-        reason: 'renderer_failed',
       },
     ]);
     // Only the failed slot loses its content; the other element stays mounted
@@ -1372,7 +1370,12 @@ describe('custom elements v1: renderer failure', () => {
     await reply(subscribes.length - 1, slotSet(1, 1, [slot(), stars()]));
 
     expect(requests(SURRENDER)).toEqual([
-      expect.objectContaining({ handle: 'h1', reason: 'renderer_failed' }),
+      {
+        method: SURRENDER,
+        view_id: hostViewId(),
+        epoch: 1,
+        handle: 'h1',
+      },
     ]);
   });
 
@@ -1558,13 +1561,30 @@ describe('custom elements v1: wire fixtures', () => {
     );
   });
 
-  it('accepts a zero cap and an absent proposed_height', () => {
+  it('accepts a zero cap and null', () => {
     const snapshot = fixture<EventFixture>('event-first-offer').snapshot;
-    const zero = {
+    for (const max_width of [0, null]) {
+      const set = {
+        ...snapshot,
+        slots: [slot({ offer: offer({ max_width }) })],
+      };
+      expect(parseSlotSet(set, 'v1')).toBe(set);
+    }
+  });
+
+  it('passes additive offer and slot fields', () => {
+    const snapshot = fixture<EventFixture>('event-first-offer').snapshot;
+    const additive = {
       ...snapshot,
-      slots: [slot({ offer: offer({ max_width: 0 }) })],
+      slots: [
+        {
+          ...slot(),
+          visibility: 'whatever',
+          offer: { ...offer(), kind: 'whatever', proposed_height: -1 },
+        },
+      ],
     };
-    expect(parseSlotSet(zero, 'v1')).toBe(zero);
+    expect(parseSlotSet(additive, 'v1')).toBe(additive);
   });
 
   it('accepts the no-host reply and rejects a no-host set with slots', () => {
@@ -1584,12 +1604,22 @@ describe('custom elements v1: wire fixtures', () => {
     ['a string epoch', s => ({ ...s, epoch: 'A' })],
     ['a negative version', s => ({ ...s, version: -1 })],
     [
-      'a bounded offer without a cap',
-      s => ({ ...s, slots: [slot({ offer: offer({ max_width: null }) })] }),
+      'a negative cap',
+      s => ({ ...s, slots: [slot({ offer: offer({ max_width: -1 }) })] }),
     ],
     [
-      'an unbounded offer with a cap',
-      s => ({ ...s, slots: [slot({ offer: offer({ kind: 'unbounded' }) })] }),
+      'an offer without max_width',
+      s => ({
+        ...s,
+        slots: [slot({ offer: { ...offer(), max_width: undefined as never } })],
+      }),
+    ],
+    [
+      'an unknown direction',
+      s => ({
+        ...s,
+        slots: [slot({ offer: offer({ direction: 'up' as never }) })],
+      }),
     ],
     [
       'a NaN binding',
@@ -1613,10 +1643,6 @@ describe('custom elements v1: wire fixtures', () => {
           }),
         ],
       }),
-    ],
-    [
-      'a missing visibility',
-      s => ({ ...s, slots: [{ ...slot(), visibility: undefined }] }),
     ],
     ['a non-object', () => 'oops'],
   ])('rejects %s', (_name, change) => {
@@ -1987,12 +2013,11 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
     expect(subscribes).toHaveLength(1);
   });
 
-  it('reports the native status every send settled with', async () => {
+  it('reports the native answer every send settled with', async () => {
     await mountWith(id => fixtureSet('event-first-offer', id));
     const viewId = lastSubscribe().viewId;
     await lastProps().sendMessage({ probe: 'A' });
-    sendResponse = async () =>
-      JSON.stringify({ success: { status: 'detached' } });
+    sendResponse = async () => JSON.stringify({ success: false });
     await lastProps().sendMessage({ probe: 'B' });
     sendResponse = async () => {
       throw new Error('bridge down');
@@ -2006,7 +2031,7 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
         epoch: 1,
         handle: 'h1',
         payload: { probe: 'A' },
-        status: 'accepted',
+        accepted: true,
       },
       {
         type: 'send',
@@ -2014,11 +2039,11 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
         epoch: 1,
         handle: 'h1',
         payload: { probe: 'B' },
-        status: 'detached',
+        accepted: false,
       },
       expect.objectContaining({
         payload: { probe: 'C' },
-        status: null,
+        accepted: null,
         error: expect.stringContaining('bridge down'),
       }),
     ]);
@@ -2042,7 +2067,7 @@ describe('custom elements v1: debug trace hooks (__DEV__ only)', () => {
       pendingSends: 1,
     });
 
-    settle(JSON.stringify({ success: { status: 'accepted' } }));
+    settle(JSON.stringify({ success: true }));
     await expect(sent).resolves.toBe(true);
     expect(customElementsTraceState()).toEqual({
       subscriptions: 1,
