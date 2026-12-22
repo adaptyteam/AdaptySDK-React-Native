@@ -89,7 +89,7 @@ public final class AdaptyFlowWrapperView: UIView {
 
     /// `false` for a child that is not a v1 slot of this host: an ordinary flow keeps a child whose
     /// `nativeID` merely looks like a marker. A v1 slot is never mounted as a plain subview:
-    /// it is bound to its slot, or left unbound (stale key, no session)
+    /// it is bound to its slot, or left unbound (stale handle, no session)
     @objc(mountCustomElementChild:)
     public func mountCustomElementChild(_ child: UIView) -> Bool {
         guard isCustomElementHost, let marker = AdaptyCustomElementsV1.slotMarker(of: child) else { return false }
@@ -137,29 +137,25 @@ public final class AdaptyFlowWrapperView: UIView {
 
     /// A new incarnation of this host under the same view id: its session ends the current one at
     /// once; the old host objects are kept for the late close of `debugCloseRetired()`
-    func debugReplaceHost() -> [String: Any]? {
+    func debugReplaceHost() -> (retired: AdaptyCustomElementsV1Host, current: AdaptyCustomElementsV1Host?)? {
         guard let host = v1Host, !isDisposed else { return nil }
         debugRetired.append(host)
         v1Host = nil
         session = nil
         setupView()
-        return [
-            "view_id": viewId as String,
-            "retired_epoch": host.session.epoch,
-            "epoch": session.map { $0.epoch as Any } ?? NSNull(),
-        ]
+        return (host, v1Host)
     }
 
-    /// Closes the replaced incarnations; their epochs
+    /// Closes the replaced incarnations; their host numbers
     @discardableResult
-    func debugCloseRetired() -> [Int64] {
+    func debugCloseRetired() -> [Int] {
         let retired = debugRetired
         debugRetired.removeAll()
         retired.forEach { host in
             host.close()
             host.session.close()
         }
-        return retired.map(\.session.epoch)
+        return retired.map(\.hostId)
     }
 
     /// The runtime is gone: forget the replaced incarnations without replaying their close
@@ -167,17 +163,8 @@ public final class AdaptyFlowWrapperView: UIView {
         debugRetired.removeAll()
     }
 
-    func debugState() -> [String: Any]? {
-        guard v1Host != nil || !debugRetired.isEmpty else { return nil }
-        return [
-            "view_id": viewId as String,
-            "epoch": session.map { $0.epoch as Any } ?? NSNull(),
-            "session_open": session?.isOpen ?? false,
-            "bound": v1Host?.boundCount ?? 0,
-            "retired": debugRetired.map { host -> [String: Any] in
-                ["epoch": host.session.epoch, "session_open": host.session.isOpen, "bound": host.boundCount]
-            },
-        ]
+    var debugHosts: (current: AdaptyCustomElementsV1Host?, retired: [AdaptyCustomElementsV1Host]) {
+        (v1Host, debugRetired)
     }
     #endif
 

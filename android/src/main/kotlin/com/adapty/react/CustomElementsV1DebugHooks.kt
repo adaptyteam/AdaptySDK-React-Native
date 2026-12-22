@@ -5,7 +5,6 @@ package com.adapty.react
 
 import android.view.View
 import com.adapty.internal.crossplatform.ui.FlowView
-import com.adapty.internal.crossplatform.ui.SlotKey
 import com.adapty.internal.utils.InternalAdaptyApi
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -31,8 +30,11 @@ internal interface CustomElementsV1DebugHooks {
     /** `true`: the bind is held */
     fun holdsBind(host: CustomElementsV1Host, child: View, marker: SlotMarkerV1): Boolean
 
+    /** [host] has bound a child to the slot [handle] */
+    fun didBind(host: CustomElementsV1Host, handle: String)
+
     /** `true`: the measured size is held; [submit] delivers it later */
-    fun holdsSample(host: CustomElementsV1Host, key: SlotKey, token: Long, width: Int, height: Int, density: Float, submit: () -> Unit): Boolean
+    fun holdsSample(host: CustomElementsV1Host, handle: String, token: Long, width: Int, height: Int, density: Float, submit: () -> Unit): Boolean
 
     /** `true`: the plugin event never reaches JS */
     fun dropsEvent(name: String, data: String): Boolean

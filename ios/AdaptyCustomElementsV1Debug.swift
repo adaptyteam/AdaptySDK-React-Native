@@ -5,11 +5,11 @@ import UIKit
 // Debug builds only: latches of the slot conformance trace (design input §4) and the trace stream to JS.
 // Driven by RNAdapty.handle("adapty_debug_custom_elements", {"command": ...}). Main thread only.
 //
-// Commands (`view_id` limits a latch to one view, `epoch` a bind latch to one epoch; absent matches all):
+// Commands (`view_id` limits a latch to one view, `host` a bind latch to one host number; absent matches all):
 // - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
-// - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
+// - hold_binds {view_id?, host?} / release_binds: queue Fabric child binds, then replay them in order. A child
 //   Fabric removes while held stays queued: its release reports `child_removed` without a bind. Once the
-//   session has ended (host gone or closed included), release probes native with the old key and a fresh
+//   session has ended (host gone or closed included), release probes native with the old handle and a fresh
 //   view (expected `rejected`)
 // - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
 // - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
@@ -27,17 +27,19 @@ enum AdaptyCustomElementsV1Debug {
     private struct Latch {
         var viewId: String?
         var count: Int
-        var epoch: Int64?
+        var hostId: Int?
 
-        func matches(_ id: String, epoch bindEpoch: Int64? = nil) -> Bool {
-            (viewId == nil || viewId == id) && (epoch == nil || epoch == bindEpoch)
+        func matches(_ id: String, hostId bindHostId: Int? = nil) -> Bool {
+            (viewId == nil || viewId == id) && (hostId == nil || hostId == bindHostId)
         }
     }
 
-    // The session is kept strongly: a late release probes it even after its host is gone
+    // The session is kept strongly: a late release probes it even after its host is gone.
+    // The host's number is stored for the same reason
     @MainActor
     private final class HeldBind {
         weak var host: AdaptyCustomElementsV1Host?
+        let hostId: Int
         let viewId: String
         let session: any PluginElementSession
         let child: UIView
@@ -46,6 +48,7 @@ enum AdaptyCustomElementsV1Debug {
 
         init(host: AdaptyCustomElementsV1Host, child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) {
             self.host = host
+            hostId = host.hostId
             viewId = host.viewId
             session = host.session
             self.child = child
@@ -80,10 +83,11 @@ enum AdaptyCustomElementsV1Debug {
         child: UIView,
         marker: AdaptyCustomElementsV1.SlotMarker
     ) -> Bool {
-        let viewId = host.viewId
-        guard bindHold?.matches(viewId, epoch: marker.key.epoch) == true else { return false }
-        heldBinds.append(HeldBind(host: host, child: child, marker: marker))
-        event("v1_debug_bind_held", viewId: viewId, key: marker.key, ["token": marker.token, "child": child.tag])
+        guard bindHold?.matches(host.viewId, hostId: host.hostId) == true else { return false }
+        let held = HeldBind(host: host, child: child, marker: marker)
+        heldBinds.append(held)
+        host.debugRecordHandle(marker.handle)
+        send("v1_debug_bind_held", fields(held, ["token": marker.token, "child": child.tag]))
         return true
     }
 
@@ -91,22 +95,22 @@ enum AdaptyCustomElementsV1Debug {
     static func heldBindRemoved(_ child: UIView) {
         for held in heldBinds where held.child === child && !held.removed {
             held.removed = true
-            event("v1_debug_bind_child_removed", viewId: held.viewId, key: held.marker.key, ["child": child.tag])
+            send("v1_debug_bind_child_removed", fields(held, ["child": child.tag]))
         }
     }
 
     /// `true`: the measured size is held until `release_samples`
     static func holdsSample(
-        viewId: String,
-        key: SlotKey,
+        _ host: AdaptyCustomElementsV1Host,
+        handle: String,
         token: Int64,
         size: CGSize,
         submit: @escaping () -> Void
     ) -> Bool {
-        guard var latch = sampleDelay, latch.matches(viewId) else { return false }
+        guard var latch = sampleDelay, latch.matches(host.viewId) else { return false }
         latch.count -= 1
         sampleDelay = latch.count > 0 ? latch : nil
-        let fields = fields(viewId: viewId, key: key, [
+        let fields = fields(viewId: host.viewId, hostId: host.hostId, handle: handle, [
             "token": token, "w": size.width, "h": size.height, "lw": size.width, "lh": size.height,
         ])
         heldSamples.append(HeldSample(fields: fields, submit: submit))
@@ -145,7 +149,7 @@ enum AdaptyCustomElementsV1Debug {
         case "trace":
             isTracing = (object["enabled"] as? Bool) ?? true
         case "hold_binds":
-            bindHold = Latch(viewId: viewId, count: 0, epoch: (object["epoch"] as? NSNumber)?.int64Value)
+            bindHold = Latch(viewId: viewId, count: 0, hostId: (object["host"] as? NSNumber)?.intValue)
         case "release_binds":
             bindHold = nil
             result["released"] = releaseBinds()
@@ -156,15 +160,18 @@ enum AdaptyCustomElementsV1Debug {
         case "drop_snapshots":
             snapshotDrop = Latch(viewId: viewId, count: count)
         case "replace_host":
-            guard let viewId, let wrapper = findWrapper(viewId), let replaced = wrapper.debugReplaceHost() else {
+            guard let viewId, let wrapper = findWrapper(viewId), let hosts = wrapper.debugReplaceHost() else {
                 return json(["error": "no custom element host for view_id \(viewId ?? "nil")"])
             }
+            let replaced: [String: Any] = [
+                "view_id": viewId, "retired_host": hosts.retired.hostId, "host": orNull(hosts.current?.hostId),
+            ]
             result["replaced"] = replaced
             send("v1_debug_host_replaced", replaced)
         case "close_retired":
             let closed = liveWrappers().filter { viewId == nil || $0.viewId as String == viewId }.flatMap { $0.debugCloseRetired() }
             result["closed"] = closed
-            send("v1_debug_retired_closed", ["view_id": orNull(viewId), "epochs": closed])
+            send("v1_debug_retired_closed", ["view_id": orNull(viewId), "hosts": closed])
         case "reset":
             bindHold = nil
             sampleDelay = nil
@@ -199,7 +206,7 @@ enum AdaptyCustomElementsV1Debug {
                 // Gone or closed says nothing about the session: no probe of a live one
                 outcome = host == nil ? "host_gone" : "host_closed"
             }
-            let fields = fields(viewId: entry.viewId, key: entry.marker.key, [
+            let fields = fields(entry, [
                 "token": entry.marker.token, "child": entry.child.tag, "outcome": outcome,
                 "child_removed": entry.removed, "host_closed": host?.isClosed ?? true,
                 "session_open": entry.session.isOpen,
@@ -211,7 +218,7 @@ enum AdaptyCustomElementsV1Debug {
 
     /// `rejected` is the expected answer; an accepted late bind is released at once and reported
     private static func probe(_ entry: HeldBind) -> String {
-        guard let binding = entry.session.bind(entry.marker.key, child: UIView()) else { return "rejected" }
+        guard let binding = entry.session.bind(entry.marker.handle, child: UIView()) else { return "rejected" }
         binding.unbind()
         return "accepted_late"
     }
@@ -238,9 +245,7 @@ enum AdaptyCustomElementsV1Debug {
         snapshotDrop = latch.count > 0 ? latch : nil
         send("v1_debug_snapshot_dropped", [
             "view_id": viewId,
-            "epoch": orNull(snapshot["epoch"]),
             "version": orNull(snapshot["version"]),
-            "subscription_id": orNull(event["subscription_id"]),
             "slots": (snapshot["slots"] as? [Any])?.count ?? 0,
         ])
         return true
@@ -256,7 +261,7 @@ enum AdaptyCustomElementsV1Debug {
 
     private static func latchState(_ latch: Latch?) -> Any {
         guard let latch else { return NSNull() }
-        let value: [String: Any] = ["view_id": orNull(latch.viewId), "count": latch.count, "epoch": orNull(latch.epoch)]
+        let value: [String: Any] = ["view_id": orNull(latch.viewId), "count": latch.count, "host": orNull(latch.hostId)]
         return value
     }
 
@@ -268,14 +273,33 @@ enum AdaptyCustomElementsV1Debug {
             "delay_samples": latchState(sampleDelay),
             "held_samples": heldSamples.count,
             "drop_snapshots": latchState(snapshotDrop),
-            "hosts": liveWrappers().compactMap { $0.debugState() },
+            "hosts": liveWrappers().compactMap(hostState),
             "plugin": pluginState(),
         ]
     }
 
+    /// The current host of a view and its replaced ones; `nil` without any
+    private static func hostState(_ wrapper: AdaptyFlowWrapperView) -> [String: Any]? {
+        let (current, retired) = wrapper.debugHosts
+        guard current != nil || !retired.isEmpty else { return nil }
+        var result = hostFields(current)
+        result["view_id"] = wrapper.viewId as String
+        result["retired"] = retired.map { hostFields($0) }
+        return result
+    }
+
+    private static func hostFields(_ host: AdaptyCustomElementsV1Host?) -> [String: Any] {
+        [
+            "host": orNull(host?.hostId),
+            "session_open": host?.session.isOpen ?? false,
+            "bound": host?.boundCount ?? 0,
+            "handles": host?.debugHandles ?? [],
+        ]
+    }
+
     /// Best-effort readout of the plugin's session registry (Mirror over AdaptyPlugin internals;
-    /// `null` fields when a name changed): routes (each retains its last published set),
-    /// subscriptions, a pending publication frame, and per session its attachments.
+    /// `null` fields when a name changed): routes (each retains its last list),
+    /// a pending flush frame, and per session its attachments.
     private static func pluginState() -> [String: Any] {
         let sessions: Any = AdaptyPlugin.customElementSessions
         let routes = mirrorChild(sessions, "routes")
@@ -287,13 +311,11 @@ enum AdaptyCustomElementsV1Debug {
             let count = mirrorChild(session, "entries").map { dictionaryValues($0).count } ?? 0
             attachments += count
             perSession.append([
-                "view_id": orNull(mirrorChild(route, "viewId")), "epoch": session.epoch, "open": session.isOpen,
-                "attachments": count,
+                "view_id": orNull(mirrorChild(route, "viewId")), "open": session.isOpen, "attachments": count,
             ])
         }
         return [
             "routes": orNull(routes.map { Mirror(reflecting: $0).children.count }),
-            "subscriptions": orNull(mirrorChild(sessions, "subscriptions").map { Mirror(reflecting: $0).children.count }),
             "frame_pending": mirrorChild(sessions, "cancelFrame") != nil,
             "attachments": attachments,
             "sessions": perSession,
@@ -324,14 +346,14 @@ enum AdaptyCustomElementsV1Debug {
         }
     }
 
-    private static func fields(viewId: String, key: SlotKey, _ extra: [String: Any] = [:]) -> [String: Any] {
-        var result: [String: Any] = ["view_id": viewId, "epoch": key.epoch, "handle": key.handle]
+    private static func fields(viewId: String, hostId: Int, handle: String, _ extra: [String: Any]) -> [String: Any] {
+        var result: [String: Any] = ["view_id": viewId, "host": hostId, "handle": handle]
         extra.forEach { result[$0] = $1 }
         return result
     }
 
-    private static func event(_ name: String, viewId: String, key: SlotKey, _ extra: [String: Any]) {
-        send(name, fields(viewId: viewId, key: key, extra))
+    private static func fields(_ entry: HeldBind, _ extra: [String: Any]) -> [String: Any] {
+        fields(viewId: entry.viewId, hostId: entry.hostId, handle: entry.marker.handle, extra)
     }
 
     /// Latch events always reach the log; JS gets them while tracing

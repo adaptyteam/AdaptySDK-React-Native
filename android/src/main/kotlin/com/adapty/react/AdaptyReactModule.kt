@@ -54,7 +54,7 @@ class AdaptyReactModule(reactContext: ReactApplicationContext) :
         hashMapOf("customElementsProtocol" to AdaptyCustomElementsV1.protocol)
 
     override fun invalidate() {
-        // Custom element subscriptions and sessions belong to this JS runtime
+        // Custom element sessions belong to this JS runtime
         AdaptyCustomElementsV1.closeRuntime()
         super.invalidate()
     }

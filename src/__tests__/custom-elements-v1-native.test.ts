@@ -20,12 +20,12 @@ const ADAPTERS = [
   { platform: 'ios', file: 'ios/AdaptyCustomElementsV1.swift' },
 ];
 
-describe.each(ADAPTERS)('$platform v1 adapter', ({ file }) => {
+describe.each(ADAPTERS)('$platform v1 adapter', ({ platform, file }) => {
   const source = code(read(file));
 
   it('binds through the minimal session contract', () => {
     for (const call of [
-      'session.bind(',
+      'session.bind(marker.handle',
       '.isBound',
       '.submitMeasuredSize(',
       '.unbind()',
@@ -40,6 +40,43 @@ describe.each(ADAPTERS)('$platform v1 adapter', ({ file }) => {
     ]) {
       expect(source).not.toContain(gone);
     }
+  });
+
+  it('knows a slot by its handle alone', () => {
+    // Comments included: the marker is documented as `<handle>:<token>`
+    expect(read(file)).not.toMatch(/epoch|SlotKey/);
+    expect(read(file)).toContain('nativeID "<handle>:<token>"');
+  });
+
+  it('splits the marker into exactly two parts', () => {
+    expect(source).toMatch(
+      platform === 'ios'
+        ? /split\(separator: ":", omittingEmptySubsequences: false\)\s+guard parts\.count == 2,/
+        : /split\(':'\)\s+if \(parts\.size != 2\) return null/,
+    );
+    expect(source).not.toContain('parts[2]');
+  });
+
+  it('samples only while the marker still names the bound handle', () => {
+    const sample =
+      source.match(/private fun(c)? sample\([\s\S]*?\n {4}\}/)?.[0] ?? '';
+    const check = sample.search(
+      platform === 'ios'
+        ? /guard let marker = AdaptyCustomElementsV1\.slotMarker\(of: child\), marker\.handle == entry\.handle else \{ return \}/
+        : /slotMarkerV1\(child\)\?\.takeIf \{ it\.handle == entry\.handle \}\?\.token \?: return/,
+    );
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(sample.indexOf('submitMeasuredSize(')).toBeGreaterThan(check);
+  });
+
+  it('numbers its host objects from 1 and never tells the SDK', () => {
+    expect(source).toMatch(
+      platform === 'ios'
+        ? /private static var lastHostId = 0[\s\S]*Self\.lastHostId \+= 1\s+hostId = Self\.lastHostId/
+        : /val hostId: Int = \+\+lastHostId[\s\S]*private var lastHostId = 0/,
+    );
+    expect(source).toContain('"host"');
+    expect(source).not.toMatch(/(session|binding)\.\w+\([^\n]*hostId/);
   });
 
   it('keeps the view id of its own, which the session no longer has', () => {
@@ -226,15 +263,23 @@ describe('ios v1 wiring', () => {
     );
     expect(ordered.match(/DispatchQueue/g)).toHaveLength(1);
     expect(ordered).not.toMatch(/\bTask\b|\bawait\b/);
-    for (const method of [
-      'adapty_ui_subscribe_custom_elements',
-      'adapty_ui_unsubscribe_custom_elements',
+    const methods =
+      adapter.match(/orderedMethods: Set<String> = \[([\s\S]*?)\]/)?.[1] ?? '';
+    expect(methods.match(/\w+/g)).toEqual([
+      'adapty_ui_get_custom_elements',
       'adapty_ui_send_custom_element_message',
       'adapty_ui_surrender_custom_element',
-    ]) {
-      expect(adapter).toContain(`"${method}"`);
-    }
+    ]);
     expect(adapter).not.toContain('SlotWire');
+  });
+
+  // Queued on main before the first request of JS, so a list lost earlier is covered by its reply
+  it('schedules the registration of the event handler in the module initialiser', () => {
+    const init =
+      impl.match(/public init\(sendEvent:[\s\S]*?\n {4}\}\n/)?.[0] ?? '';
+    expect(init).toMatch(
+      /Task \{ @MainActor in[\s\S]*AdaptyPlugin\.register\(eventHandler:/,
+    );
   });
 
   it('orders the DEBUG trace latch call on the same main queue hop', () => {

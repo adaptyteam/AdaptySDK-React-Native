@@ -195,7 +195,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         removed.forEach { unmountSlot(parent, it) }
     }
 
-    // Binds to the live slot of its key; a late insert of an old slot stays unbound
+    // Binds to the live slot of its handle; a late insert of an old slot stays unbound
     private fun mountSlot(parent: FlowView, child: View) {
         states[parent]?.v1?.mount(child)
     }

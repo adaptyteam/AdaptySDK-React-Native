@@ -10,7 +10,6 @@ import com.adapty.internal.crossplatform.ui.CrossplatformUiHelper
 import com.adapty.internal.crossplatform.ui.Dependencies.safeInject
 import com.adapty.internal.crossplatform.ui.PluginElementSession
 import com.adapty.internal.crossplatform.ui.PluginElementSessions
-import com.adapty.internal.crossplatform.ui.SlotKey
 import com.adapty.internal.utils.InternalAdaptyApi
 import com.adapty.ui.AdaptySlotBinding
 import com.facebook.react.R
@@ -18,7 +17,7 @@ import com.facebook.react.bridge.UiThreadUtil
 import org.json.JSONObject
 
 // Custom elements wire v1 (experimental), Fabric only: the native SDK owns the slots, their
-// sizing and lifetime. RN renders one <View nativeID="<epoch>:<handle>:<token>"> per slot of the
+// sizing and lifetime. RN renders one <View nativeID="<handle>:<token>"> per slot of the
 // snapshot; this adapter binds it to its native slot and reports its committed size.
 
 private const val TELEMETRY_TAG = "AdaptyCustomElements"
@@ -43,7 +42,7 @@ internal object AdaptyCustomElementsV1 {
     /** The plugin's session façade; main thread only */
     fun sessions(): PluginElementSessions? = uiHelper?.customElementSessions()
 
-    /** The JS runtime is gone: subscriptions and sessions end, live occurrences fall back */
+    /** The JS runtime is gone: its sessions end, live occurrences fall back */
     fun closeRuntime() {
         val close = {
             customElementsV1DebugHooks?.runtimeClosed()
@@ -56,18 +55,17 @@ internal object AdaptyCustomElementsV1 {
     }
 }
 
-/** A v1 slot marker: the slot's key and the offer token its frame was laid out for. */
-internal class SlotMarkerV1(val key: SlotKey, val token: Long)
+/** A v1 slot marker: the slot's handle and the offer token its frame was laid out for. */
+internal class SlotMarkerV1(val handle: String, val token: Long)
 
-/** nativeID "<epoch>:<handle>:<token>"; null for any other child */
+/** nativeID "<handle>:<token>"; null for any other child */
 internal fun slotMarkerV1(view: View): SlotMarkerV1? {
     val nativeId = view.getTag(R.id.view_tag_native_id) as? String ?: return null
     val parts = nativeId.split(':')
-    if (parts.size != 3) return null
-    val epoch = parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    val handle = parts[1].takeIf(HANDLE::matches) ?: return null
-    val token = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    return SlotMarkerV1(SlotKey(epoch, handle), token)
+    if (parts.size != 2) return null
+    val handle = parts[0].takeIf(HANDLE::matches) ?: return null
+    val token = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    return SlotMarkerV1(handle, token)
 }
 
 /**
@@ -86,11 +84,14 @@ internal class CustomElementsV1Host(
 
     private data class Sample(val width: Int, val height: Int, val token: Long)
 
-    private class Bound(val child: View, val key: SlotKey, val binding: AdaptySlotBinding) {
+    private class Bound(val child: View, val handle: String, val binding: AdaptySlotBinding) {
         var last: Sample? = null
         var sampled = false
         var cancelFirstSample: (() -> Unit)? = null
     }
+
+    /** Number of this host object, from 1; a trace field only, the SDK never sees it */
+    val hostId: Int = ++lastHostId
 
     // By child identity, in bind order
     private val bound = ArrayList<Bound>()
@@ -100,7 +101,7 @@ internal class CustomElementsV1Host(
 
     val boundCount: Int get() = bound.size
 
-    /** Binds a slot child; a non-slot child, a stale key or a failed insertion leaves it unbound. */
+    /** Binds a slot child; a non-slot child, a stale handle or a failed insertion leaves it unbound. */
     fun mount(child: View) {
         if (isClosed || find(child) != null) return
         val marker = slotMarkerV1(child) ?: return
@@ -112,14 +113,15 @@ internal class CustomElementsV1Host(
 
     /** `true` once bound; the debug trace replays a held bind through it */
     fun bind(child: View, marker: SlotMarkerV1): Boolean {
-        val binding = session.bind(marker.key, child)
+        val binding = session.bind(marker.handle, child)
         if (binding == null) {
-            telemetry("v1_bind_rejected") { fields(marker.key).put("token", marker.token).put("child", child.id) }
+            telemetry("v1_bind_rejected") { fields(marker.handle).put("token", marker.token).put("child", child.id) }
             return false
         }
-        val entry = Bound(child, marker.key, binding)
+        val entry = Bound(child, marker.handle, binding)
         bound += entry
-        telemetry("v1_bind") { fields(marker.key).put("token", marker.token).put("child", child.id) }
+        customElementsV1DebugHooks?.didBind(this, marker.handle)
+        telemetry("v1_bind") { fields(marker.handle).put("token", marker.token).put("child", child.id) }
         entry.cancelFirstSample = postFrame {
             entry.cancelFirstSample = null
             if (!entry.sampled && bound.any { it === entry }) sample(entry, Source.FALLBACK)
@@ -154,7 +156,7 @@ internal class CustomElementsV1Host(
         // One failing release must not strand the other bindings and the session
         runCatching { entry.binding.unbind() }
             .onFailure { Log.w(TELEMETRY_TAG, "unbind failed", it) }
-        telemetry("v1_unbind") { fields(entry.key) }
+        telemetry("v1_unbind") { fields(entry.handle) }
     }
 
     // The committed frame and the token it was laid out for (one commit: Fabric applies props
@@ -169,29 +171,33 @@ internal class CustomElementsV1Host(
         // Origin first, before the comparison: the same offset arriving twice is corrected twice
         if (child.left != 0 || child.top != 0) {
             telemetry("v1_slot_origin") {
-                fields(entry.key).put("source", source.wire).put("x", child.left).put("y", child.top)
+                fields(entry.handle).put("source", source.wire).put("x", child.left).put("y", child.top)
             }
             child.layout(0, 0, width, height)
         }
-        val token = slotMarkerV1(child)?.takeIf { it.key == entry.key }?.token ?: return
+        val token = slotMarkerV1(child)?.takeIf { it.handle == entry.handle }?.token ?: return
         val sample = Sample(width, height, token)
         if (sample == entry.last) return
         entry.last = sample
         val density = child.resources.displayMetrics.density
         // `lw`/`lh`: logical size (dp), as on iOS
         telemetry("v1_slot_frame") {
-            fields(entry.key).put("source", source.wire).put("token", token).put("w", width).put("h", height)
+            fields(entry.handle).put("source", source.wire).put("token", token).put("w", width).put("h", height)
                 .put("lw", (width / density).toDouble()).put("lh", (height / density).toDouble())
         }
         val binding = entry.binding
-        if (customElementsV1DebugHooks?.holdsSample(this, entry.key, token, width, height, density) { binding.submitMeasuredSize(width, height, token) } == true) return
+        if (customElementsV1DebugHooks?.holdsSample(this, entry.handle, token, width, height, density) { binding.submitMeasuredSize(width, height, token) } == true) return
         binding.submitMeasuredSize(width, height, token)
     }
 
     private fun find(child: View): Bound? = bound.firstOrNull { it.child === child }
 
-    private fun fields(key: SlotKey): JSONObject =
-        JSONObject().put("view_id", viewId).put("epoch", key.epoch).put("handle", key.handle)
+    private fun fields(handle: String): JSONObject =
+        JSONObject().put("view_id", viewId).put("host", hostId).put("handle", handle)
+
+    private companion object {
+        private var lastHostId = 0
+    }
 }
 
 private fun postNextFrame(block: () -> Unit): () -> Unit {

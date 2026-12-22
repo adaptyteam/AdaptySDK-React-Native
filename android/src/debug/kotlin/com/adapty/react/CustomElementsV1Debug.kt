@@ -9,7 +9,6 @@ import android.util.Log
 import android.view.View
 import com.adapty.internal.crossplatform.ui.FlowView
 import com.adapty.internal.crossplatform.ui.PluginElementSession
-import com.adapty.internal.crossplatform.ui.SlotKey
 import com.adapty.internal.utils.InternalAdaptyApi
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -24,11 +23,11 @@ import java.util.WeakHashMap
  * Debug source set only: the slot conformance trace latches (design input §4), driven by
  * RNAdapty.handle("adapty_debug_custom_elements", {"command": ...}). Main thread only.
  *
- * Commands (`view_id` limits a latch to one view; absent matches every view):
+ * Commands (`view_id` limits a latch to one view, `host` a bind latch to one host number; absent matches all):
  * - trace {enabled}: forward adapter telemetry to JS as `custom_elements_debug_trace` events
- * - hold_binds {view_id?, epoch?} / release_binds: queue Fabric child binds, then replay them in order. A child
+ * - hold_binds {view_id?, host?} / release_binds: queue Fabric child binds, then replay them in order. A child
  *   Fabric removes while held stays queued: its release reports `child_removed` without a bind. Once the
- *   session has ended (host gone or closed included), release probes native with the old key and a fresh
+ *   session has ended (host gone or closed included), release probes native with the old handle and a fresh
  *   view (expected `rejected`)
  * - delay_samples {view_id?, count = 1} / release_samples: hold the next measured sizes, then submit them late
  * - drop_snapshots {view_id?, count = 1}: drop the next `flow_view_custom_elements_changed` events
@@ -43,14 +42,16 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
     private const val CHANGED_EVENT = "flow_view_custom_elements_changed"
     private const val TAG = "AdaptyCustomElements"
 
-    private class Latch(val viewId: String?, var count: Int, val epoch: Long? = null) {
-        fun matches(id: String, bindEpoch: Long? = null) = (viewId == null || viewId == id) && (epoch == null || epoch == bindEpoch)
-        fun json(): JSONObject = JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("count", count).put("epoch", epoch ?: JSONObject.NULL)
+    private class Latch(val viewId: String?, var count: Int, val hostId: Int? = null) {
+        fun matches(id: String, bindHostId: Int? = null) = (viewId == null || viewId == id) && (hostId == null || hostId == bindHostId)
+        fun json(): JSONObject = JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("count", count).put("host", hostId ?: JSONObject.NULL)
     }
 
-    // The session is kept strongly: a late release probes it even after its host is gone
+    // The session is kept strongly: a late release probes it even after its host is gone.
+    // The host's number is stored for the same reason
     private class HeldBind(host: CustomElementsV1Host, val session: PluginElementSession, val child: View, val marker: SlotMarkerV1) {
         val host = WeakReference(host)
+        val hostId = host.hostId
         val viewId = host.viewId
         var removed = false
     }
@@ -68,6 +69,8 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
     private var context: WeakReference<ReactApplicationContext>? = null
     private var manager: WeakReference<AdaptyFlowViewManager>? = null
     private val retired = WeakHashMap<FlowView, MutableList<Retired>>()
+    /** Every handle a host has bound or held so far, in that order */
+    private val handles = WeakHashMap<CustomElementsV1Host, LinkedHashSet<String>>()
 
     // region Hooks
 
@@ -90,17 +93,22 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
     }
 
     override fun holdsBind(host: CustomElementsV1Host, child: View, marker: SlotMarkerV1): Boolean {
-        val viewId = host.viewId
-        if (bindHold?.matches(viewId, marker.key.epoch) != true) return false
-        heldBinds += HeldBind(host, host.session, child, marker)
-        send("v1_debug_bind_held", fields(viewId, marker.key).put("token", marker.token).put("child", child.id))
+        if (bindHold?.matches(host.viewId, host.hostId) != true) return false
+        val held = HeldBind(host, host.session, child, marker)
+        heldBinds += held
+        recordHandle(host, marker.handle)
+        send("v1_debug_bind_held", fields(held).put("token", marker.token).put("child", child.id))
         return true
+    }
+
+    override fun didBind(host: CustomElementsV1Host, handle: String) {
+        recordHandle(host, handle)
     }
 
     override fun childRemoved(child: View) {
         heldBinds.filter { it.child === child && !it.removed }.forEach { held ->
             held.removed = true
-            send("v1_debug_bind_child_removed", fields(held.viewId, held.marker.key).put("child", child.id))
+            send("v1_debug_bind_child_removed", fields(held).put("child", child.id))
         }
         // A retired incarnation's binding of this exact child ends with it
         retired.values.flatten().forEach { it.host.unmount(child) }
@@ -121,18 +129,17 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
 
     override fun holdsSample(
         host: CustomElementsV1Host,
-        key: SlotKey,
+        handle: String,
         token: Long,
         width: Int,
         height: Int,
         density: Float,
         submit: () -> Unit,
     ): Boolean {
-        val viewId = host.viewId
-        val latch = sampleDelay?.takeIf { it.matches(viewId) } ?: return false
+        val latch = sampleDelay?.takeIf { it.matches(host.viewId) } ?: return false
         latch.count -= 1
         if (latch.count <= 0) sampleDelay = null
-        val fields = fields(viewId, key).put("token", token).put("w", width).put("h", height)
+        val fields = fields(host.viewId, host.hostId, handle).put("token", token).put("w", width).put("h", height)
             .put("lw", (width / density).toDouble()).put("lh", (height / density).toDouble())
         heldSamples += HeldSample(fields, submit)
         send("v1_debug_sample_held", fields)
@@ -152,9 +159,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
             "v1_debug_snapshot_dropped",
             JSONObject()
                 .put("view_id", viewId)
-                .put("epoch", snapshot.opt("epoch") ?: JSONObject.NULL)
                 .put("version", snapshot.opt("version") ?: JSONObject.NULL)
-                .put("subscription_id", event.opt("subscription_id") ?: JSONObject.NULL)
                 .put("slots", snapshot.optJSONArray("slots")?.length() ?: 0),
         )
         return true
@@ -171,7 +176,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         val result = JSONObject()
         when (val command = json.optString("command")) {
             "trace" -> isTracing = json.optBoolean("enabled", true)
-            "hold_binds" -> bindHold = Latch(viewId, 0, if (json.has("epoch") && !json.isNull("epoch")) json.optLong("epoch") else null)
+            "hold_binds" -> bindHold = Latch(viewId, 0, if (json.has("host") && !json.isNull("host")) json.optInt("host") else null)
             "release_binds" -> {
                 bindHold = null
                 result.put("released", releaseBinds())
@@ -187,7 +192,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
             "close_retired" -> {
                 val closed = JSONArray(closeRetired(viewId))
                 result.put("closed", closed)
-                send("v1_debug_retired_closed", JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("epochs", closed))
+                send("v1_debug_retired_closed", JSONObject().put("view_id", viewId ?: JSONObject.NULL).put("hosts", closed))
             }
             "reset" -> {
                 bindHold = null
@@ -226,24 +231,24 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         if (!manager.applySetup(view, state, setup)) return null
         return JSONObject()
             .put("view_id", viewId)
-            .put("retired_epoch", session.epoch)
-            .put("epoch", state.session?.epoch ?: JSONObject.NULL)
+            .put("retired_host", host.hostId)
+            .put("host", state.v1?.hostId ?: JSONObject.NULL)
     }
 
-    private fun closeRetired(viewId: String?): List<Long> {
+    private fun closeRetired(viewId: String?): List<Int> {
         val views = retired.keys.filter { view ->
             viewId == null || manager?.get()?.states?.get(view)?.applied?.viewId == viewId
         }
         return views.flatMap(::close)
     }
 
-    private fun close(view: FlowView): List<Long> {
+    private fun close(view: FlowView): List<Int> {
         val entries = retired.remove(view).orEmpty()
         entries.forEach {
             it.host.close()
             it.session.close()
         }
-        return entries.map { it.session.epoch }
+        return entries.map { it.host.hostId }
     }
 
     // endregion
@@ -266,7 +271,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
                 host.bind(entry.child, entry.marker) -> "bound"
                 else -> "rejected"
             }
-            val fields = fields(entry.viewId, entry.marker.key)
+            val fields = fields(entry)
                 .put("token", entry.marker.token)
                 .put("child", entry.child.id)
                 .put("child_removed", entry.removed)
@@ -281,7 +286,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
 
     /** `rejected` is the expected answer; an accepted late bind is released at once and reported */
     private fun probe(entry: HeldBind): String {
-        val binding = entry.session.bind(entry.marker.key, View(entry.child.context)) ?: return "rejected"
+        val binding = entry.session.bind(entry.marker.handle, View(entry.child.context)) ?: return "rejected"
         binding.unbind()
         return "accepted_late"
     }
@@ -312,28 +317,32 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
             val old = retired[view].orEmpty()
             if (state.v1 == null && old.isEmpty()) return@forEach
             put(
-                JSONObject()
+                hostFields(state.v1)
                     .put("view_id", state.applied?.viewId ?: JSONObject.NULL)
-                    .put("epoch", state.session?.epoch ?: JSONObject.NULL)
-                    .put("session_open", state.session?.isOpen ?: false)
-                    .put("bound", state.v1?.boundCount ?: 0)
-                    .put("retired", JSONArray(old.map {
-                        JSONObject().put("epoch", it.session.epoch).put("session_open", it.session.isOpen).put("bound", it.host.boundCount)
-                    })),
+                    .put("retired", JSONArray(old.map { hostFields(it.host) })),
             )
         }
     }
 
+    private fun hostFields(host: CustomElementsV1Host?): JSONObject = JSONObject()
+        .put("host", host?.hostId ?: JSONObject.NULL)
+        .put("session_open", host?.session?.isOpen ?: false)
+        .put("bound", host?.boundCount ?: 0)
+        .put("handles", JSONArray(host?.let { handles[it] }.orEmpty()))
+
+    private fun recordHandle(host: CustomElementsV1Host, handle: String) {
+        handles.getOrPut(host) { LinkedHashSet() } += handle
+    }
+
     /**
      * Best-effort readout of the plugin's session registry (reflection on crossplatform internals;
-     * `null` fields when a name changed): routes (each retains its last published set),
-     * subscriptions, a pending publication frame, and per session its attachments.
+     * `null` fields when a name changed): routes (each retains its last list),
+     * a pending flush frame, and per session its attachments.
      */
     private fun pluginState(): Any {
         val facade = AdaptyCustomElementsV1.sessions() ?: return JSONObject.NULL
         val sessions = field(facade, "sessions") ?: facade
         val routes = field(sessions, "routes") as? Map<*, *>
-        val subscriptions = field(sessions, "subscriptions") as? Map<*, *>
         val perSession = JSONArray()
         var attachments = 0
         routes?.values?.forEach { route ->
@@ -344,14 +353,12 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
             perSession.put(
                 JSONObject()
                     .put("view_id", field(route, "viewId") ?: JSONObject.NULL)
-                    .put("epoch", session.epoch)
                     .put("open", session.isOpen)
                     .put("attachments", count),
             )
         }
         return JSONObject()
             .put("routes", routes?.size ?: JSONObject.NULL)
-            .put("subscriptions", subscriptions?.size ?: JSONObject.NULL)
             .put("frame_pending", field(sessions, "cancelFrame") != null)
             .put("attachments", attachments)
             .put("sessions", perSession)
@@ -376,8 +383,10 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
 
     private fun error(message: String): String = JSONObject().put("error", message).toString()
 
-    private fun fields(viewId: String, key: SlotKey): JSONObject =
-        JSONObject().put("view_id", viewId).put("epoch", key.epoch).put("handle", key.handle)
+    private fun fields(viewId: String, hostId: Int, handle: String): JSONObject =
+        JSONObject().put("view_id", viewId).put("host", hostId).put("handle", handle)
+
+    private fun fields(entry: HeldBind): JSONObject = fields(entry.viewId, entry.hostId, entry.marker.handle)
 
     /** Latch events always reach logcat; JS gets them while tracing */
     private fun send(event: String, fields: JSONObject) {

@@ -27,7 +27,7 @@ public final class RNAdaptyImpl: NSObject {
         RNAdaptyImpl.shared = self
         RNAdaptyImpl.instanceCount += 1
         // The first instance keeps events emitted before the module was created;
-        // after a dev reload view ids restart, so old events could match new views
+        // after a dev reload they belong to views of the previous runtime
         if RNAdaptyImpl.instanceCount > 1 {
             RNAdaptyImpl.pendingEvents.removeAll()
         }

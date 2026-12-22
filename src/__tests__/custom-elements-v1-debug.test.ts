@@ -221,9 +221,35 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
     expect(source).toContain('"view_id"');
   });
 
+  it('names a host by its number', () => {
+    // Comments included: the command list documents the format
+    expect(read(file)).not.toMatch(/epoch|subscription|SlotKey/);
+    for (const field of [
+      '"host"',
+      '"retired_host"',
+      '"hosts"',
+      '"handles"',
+      '"replaced"',
+    ]) {
+      expect(source).toContain(field);
+    }
+  });
+
+  it('keeps the number of the host with a held bind, not the host object', () => {
+    const held =
+      source.match(/private (final )?class HeldBind[\s\S]*?\n {4}\}/)?.[0] ??
+      '';
+    expect(held).toMatch(/hostId = host\.hostId/);
+    expect(source).toMatch(
+      /fields\((viewId: )?entry\.viewId, (hostId: )?entry\.hostId, /,
+    );
+  });
+
   it('probes with a fresh view, never with the held child', () => {
     expect(source).toContain('"child_removed"');
-    expect(source).toMatch(/session\.bind\([^\n]*(UIView\(\)|View\()/);
+    expect(source).toMatch(
+      /session\.bind\(entry\.marker\.handle, (child: UIView\(\)|View\()/,
+    );
     expect(source).not.toMatch(
       /session\.bind\([^\n]*entry\.child(?!\.context)/,
     );

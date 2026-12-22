@@ -2,7 +2,7 @@ import UIKit
 @_spi(AdaptyCustomElementsHosting) import AdaptyPlugin
 
 // Custom elements wire v1 (experimental), Fabric only: the native SDK owns the slots, their
-// sizing and lifetime. RN renders one <View nativeID="<epoch>:<handle>:<token>"> per slot of the
+// sizing and lifetime. RN renders one <View nativeID="<handle>:<token>"> per slot of the
 // snapshot as a child of AdaptyFlowView; this adapter binds it to its native slot and
 // reports its committed size with the offer token it was laid out for.
 
@@ -31,11 +31,12 @@ enum AdaptyCustomElementsV1 {
 
     /// Methods that enter through `AdaptyPlugin.executeCustomElementRequest` (ordered, synchronous on main)
     nonisolated static let orderedMethods: Set<String> = [
-        "adapty_ui_subscribe_custom_elements", "adapty_ui_unsubscribe_custom_elements",
-        "adapty_ui_send_custom_element_message", "adapty_ui_surrender_custom_element",
+        "adapty_ui_get_custom_elements",
+        "adapty_ui_send_custom_element_message",
+        "adapty_ui_surrender_custom_element",
     ]
 
-    /// The JS runtime is gone: subscriptions and sessions end, live occurrences fall back
+    /// The JS runtime is gone: its sessions end, live occurrences fall back
     static func closeRuntime() {
         #if DEBUG
         AdaptyCustomElementsV1Debug.runtimeClosed()
@@ -56,23 +57,22 @@ enum AdaptyCustomElementsV1 {
         }
     }
 
-    /// nativeID "<epoch>:<handle>:<token>"; nil for any other child
+    /// nativeID "<handle>:<token>"; nil for any other child
     static func slotMarker(of view: UIView) -> SlotMarker? {
         guard view.responds(to: NSSelectorFromString("nativeId")),
               let nativeId = view.value(forKey: "nativeId") as? String
         else { return nil }
         let parts = nativeId.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 3,
-              let epoch = Int64(parts[0]), epoch >= 0,
-              isHandle(parts[1]),
-              let token = Int64(parts[2]), token >= 0
+        guard parts.count == 2,
+              isHandle(parts[0]),
+              let token = Int64(parts[1]), token >= 0
         else { return nil }
-        return SlotMarker(key: SlotKey(epoch: epoch, handle: String(parts[1])), token: token)
+        return SlotMarker(handle: String(parts[0]), token: token)
     }
 
-    /// A v1 slot marker: the slot's key and the offer token its frame was laid out for
+    /// A v1 slot marker: the slot's handle and the offer token its frame was laid out for
     struct SlotMarker {
-        let key: SlotKey
+        let handle: String
         let token: Int64
     }
 }
@@ -90,17 +90,21 @@ final class AdaptyCustomElementsV1Host {
 
     private final class Bound {
         let child: UIView
-        let key: SlotKey
+        let handle: String
         let binding: any PluginElementBinding
         var last: Sample?
 
-        init(child: UIView, key: SlotKey, binding: any PluginElementBinding) {
+        init(child: UIView, handle: String, binding: any PluginElementBinding) {
             self.child = child
-            self.key = key
+            self.handle = handle
             self.binding = binding
         }
     }
 
+    private static var lastHostId = 0
+
+    /// Number of this host object, from 1; a trace field only, the SDK never sees it
+    let hostId: Int
     let viewId: String
     let session: any PluginElementSession
     // By child identity, in bind order
@@ -110,13 +114,24 @@ final class AdaptyCustomElementsV1Host {
     private(set) var isClosed = false
 
     init(viewId: String, session: any PluginElementSession) {
+        Self.lastHostId += 1
+        hostId = Self.lastHostId
         self.viewId = viewId
         self.session = session
     }
 
     var boundCount: Int { bound.count }
 
-    /// Binds a slot child; a stale key or a failed insertion leaves it unbound (never mounted elsewhere)
+    #if DEBUG
+    /// Every handle this host has bound or held so far, in that order
+    private(set) var debugHandles: [String] = []
+
+    func debugRecordHandle(_ handle: String) {
+        if !debugHandles.contains(handle) { debugHandles.append(handle) }
+    }
+    #endif
+
+    /// Binds a slot child; a stale handle or a failed insertion leaves it unbound (never mounted elsewhere)
     func mount(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) {
         guard !isClosed, find(child) == nil else { return }
         #if DEBUG
@@ -128,12 +143,15 @@ final class AdaptyCustomElementsV1Host {
     /// `true` once bound
     @discardableResult
     private func bind(_ child: UIView, marker: AdaptyCustomElementsV1.SlotMarker) -> Bool {
-        guard let binding = session.bind(marker.key, child: child) else {
-            telemetry("v1_bind_rejected", fields(marker.key, ["token": marker.token, "child": child.tag]))
+        guard let binding = session.bind(marker.handle, child: child) else {
+            telemetry("v1_bind_rejected", fields(marker.handle, ["token": marker.token, "child": child.tag]))
             return false
         }
-        bound.append(Bound(child: child, key: marker.key, binding: binding))
-        telemetry("v1_bind", fields(marker.key, ["token": marker.token, "child": child.tag]))
+        bound.append(Bound(child: child, handle: marker.handle, binding: binding))
+        #if DEBUG
+        debugRecordHandle(marker.handle)
+        #endif
+        telemetry("v1_bind", fields(marker.handle, ["token": marker.token, "child": child.tag]))
         return true
     }
 
@@ -173,7 +191,7 @@ final class AdaptyCustomElementsV1Host {
 
     private func release(_ entry: Bound) {
         entry.binding.unbind()
-        telemetry("v1_unbind", fields(entry.key))
+        telemetry("v1_unbind", fields(entry.handle))
     }
 
     // The committed size and the token it was laid out for (Fabric applies props before layout in
@@ -186,18 +204,18 @@ final class AdaptyCustomElementsV1Host {
         // The slot places the child: Fabric's origin (e.g. `start: 0` under RTL) is reset
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         if child.center != center {
-            telemetry("v1_slot_origin", fields(entry.key, [
+            telemetry("v1_slot_origin", fields(entry.handle, [
                 "x": child.frame.minX, "y": child.frame.minY,
             ]))
             child.center = center
         }
-        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child), marker.key == entry.key else { return }
+        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child), marker.handle == entry.handle else { return }
         let sample = Sample(size: size, token: marker.token)
         guard sample != entry.last else { return }
         entry.last = sample
         sampleSerial += 1
         // `lw`/`lh`: logical size (points), as on Android
-        telemetry("v1_slot_frame", fields(entry.key, [
+        telemetry("v1_slot_frame", fields(entry.handle, [
             "serial": sampleSerial, "token": marker.token, "w": size.width, "h": size.height,
             "lw": size.width, "lh": size.height,
         ]))
@@ -205,8 +223,8 @@ final class AdaptyCustomElementsV1Host {
         let binding = entry.binding
         let token = marker.token
         if AdaptyCustomElementsV1Debug.holdsSample(
-            viewId: viewId,
-            key: entry.key,
+            self,
+            handle: entry.handle,
             token: token,
             size: size,
             submit: { binding.submitMeasuredSize(size, forOffer: token) }
@@ -219,8 +237,8 @@ final class AdaptyCustomElementsV1Host {
         bound.first { $0.child === child }
     }
 
-    private func fields(_ key: SlotKey, _ extra: [String: Any] = [:]) -> [String: Any] {
-        var result: [String: Any] = ["view_id": viewId, "epoch": key.epoch, "handle": key.handle]
+    private func fields(_ handle: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+        var result: [String: Any] = ["view_id": viewId, "host": hostId, "handle": handle]
         extra.forEach { result[$0] = $1 }
         return result
     }

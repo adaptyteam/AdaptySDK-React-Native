@@ -60,7 +60,7 @@ NS_ASSUME_NONNULL_END
 }
 
 // Custom element slots are not mounted here: the flow adopts them inside its SwiftUI tree.
-// v1 slots ("<epoch>:<handle>:<token>") are bound to their native slot; a stale one stays unbound.
+// v1 slots ("<handle>:<token>") are bound to their native slot; a stale one stays unbound.
 - (void)mountChildComponentView:(UIView<RCTComponentViewProtocol> *)childComponentView index:(NSInteger)index
 {
   if ([_wrapper mountCustomElementChild:childComponentView]) {
