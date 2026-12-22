@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   AppState,
@@ -466,8 +467,66 @@ const trace = (event: CustomElementsTraceEvent): void => {
 
 // `set` is the ordering reference, `rendered` the same set without the
 // surrendered slots
-type Accepted = { viewId: string; set: SlotSetV1; rendered: SlotSetV1 };
+export type Accepted = { viewId: string; set: SlotSetV1; rendered: SlotSetV1 };
 type Surrendered = { viewId: string; keys: Set<string> };
+
+// EXPERIMENT, throw-away: a module store per view id with one reader, and two
+// ways to read it. `globalThis.__ceStoreHook` picks one per mount.
+type CeGlobals = {
+  __ceStoreHook?: 'A' | 'B';
+  __ceMark?: (name: string, set: SlotSetV1 | null) => void;
+};
+const ceGlobals = globalThis as CeGlobals;
+const ceMark = (name: string, set: SlotSetV1 | null): void =>
+  ceGlobals.__ceMark?.(name, set);
+
+const slotStore = new Map<string, Accepted>();
+const slotStoreListeners = new Map<string, Set<() => void>>();
+
+const readSlotStore = (viewId: string): Accepted | null =>
+  slotStore.get(viewId) ?? null;
+
+const subscribeSlotStore = (
+  viewId: string,
+  listener: () => void,
+): (() => void) => {
+  const listeners = slotStoreListeners.get(viewId) ?? new Set();
+  slotStoreListeners.set(viewId, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) slotStoreListeners.delete(viewId);
+  };
+};
+
+export const ceWriteSlotStore = (entry: Accepted): void => {
+  slotStore.set(entry.viewId, entry);
+  slotStoreListeners.get(entry.viewId)?.forEach(listener => listener());
+};
+
+// Variant A
+export const useSlotStoreSync = (viewId: string): Accepted | null =>
+  useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => subscribeSlotStore(viewId, listener),
+      [viewId],
+    ),
+    () => readSlotStore(viewId),
+    () => null,
+  );
+
+// Variant B
+export const useSlotStoreState = (viewId: string): Accepted | null => {
+  const [entry, setEntry] = useState(() => readSlotStore(viewId));
+  useEffect(() => {
+    const read = () => setEntry(readSlotStore(viewId));
+    const unsubscribeStore = subscribeSlotStore(viewId, read);
+    // Subscribe first, then read: a list in between is not lost
+    read();
+    return unsubscribeStore;
+  }, [viewId]);
+  return entry?.viewId === viewId ? entry : null;
+};
 
 const withoutSurrendered = (set: SlotSetV1, keys: Set<string>): SlotSetV1 => {
   const { epoch } = set;
@@ -503,7 +562,11 @@ export function useSlotSubscription(
   // Accepted synchronously, independent of when React renders it
   const storeRef = useRef<Accepted | null>(null);
   const surrenderedRef = useRef<Surrendered | null>(null);
-  const [accepted, setAccepted] = useState<Accepted | null>(null);
+  // One reader per mount: the hook never changes during the life of the view
+  const [useSlotStore] = useState(() =>
+    ceGlobals.__ceStoreHook === 'A' ? useSlotStoreSync : useSlotStoreState,
+  );
+  const accepted = useSlotStore(viewId);
 
   useEffect(() => {
     if (!enabled) return;
@@ -533,7 +596,8 @@ export function useSlotSubscription(
         rendered: withoutSurrendered(set, surrendered()),
       };
       storeRef.current = entry;
-      setAccepted(entry);
+      ceMark('store_write', set);
+      ceWriteSlotStore(entry);
     };
 
     const fail = (problem: string) => {
@@ -651,6 +715,7 @@ export function useSlotSubscription(
     const listener = $bridge.addRawEventListener(
       FLOW_CUSTOM_ELEMENTS_CHANGED_EVENT_ID,
       (raw: unknown) => {
+        ceMark('js_event', null);
         const event = parseJson(raw);
         if (!isObject(event) || event['subscription_id'] !== subscriptionId) {
           return;
@@ -707,6 +772,13 @@ export function useSlotSubscription(
     };
   }, [viewId, enabled]);
 
+  if (accepted) ceMark('render', accepted.set);
+  useLayoutEffect(() => {
+    if (!accepted) return;
+    ceMark('commit', accepted.set);
+    // Runs last in this JS task; Fabric hands the commit over right after it
+    queueMicrotask(() => ceMark('task_end', accepted.set));
+  }, [accepted]);
   return enabled && accepted?.viewId === viewId ? accepted.rendered : null;
 }
 
