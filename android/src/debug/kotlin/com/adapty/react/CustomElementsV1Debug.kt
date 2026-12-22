@@ -66,7 +66,10 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
     private var sampleDelay: Latch? = null
     private val heldSamples = ArrayList<HeldSample>()
     private var snapshotDrop: Latch? = null
+    // Assigned by registration hooks, which may run off main
+    @Volatile
     private var context: WeakReference<ReactApplicationContext>? = null
+    @Volatile
     private var manager: WeakReference<AdaptyFlowViewManager>? = null
     private val retired = WeakHashMap<FlowView, MutableList<Retired>>()
     /** Every handle a host has bound or held so far, in that order */
@@ -221,6 +224,8 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         val setup = state.applied ?: return null
         val session = state.session ?: return null
         val host = state.v1 ?: return null
+        // A failed replacement leaves the host, its session and its observer in place
+        if (!manager.canSetUp(view)) return null
         // The new session ends this one at once; the host objects are kept for the late close of
         // close_retired
         state.stopObserving?.invoke()
@@ -228,7 +233,7 @@ internal object CustomElementsV1Debug : CustomElementsV1DebugHooks {
         state.session = null
         state.v1 = null
         retired.getOrPut(view) { mutableListOf() } += Retired(session, host)
-        if (!manager.applySetup(view, state, setup)) return null
+        manager.applySetup(view, state, setup)
         return JSONObject()
             .put("view_id", viewId)
             .put("retired_host", host.hostId)

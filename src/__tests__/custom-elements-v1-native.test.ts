@@ -66,7 +66,23 @@ describe.each(ADAPTERS)('$platform v1 adapter', ({ platform, file }) => {
         : /slotMarkerV1\(child\)\?\.takeIf \{ it\.handle == entry\.handle \}\?\.token \?: return/,
     );
     expect(check).toBeGreaterThanOrEqual(0);
-    expect(sample.indexOf('submitMeasuredSize(')).toBeGreaterThan(check);
+    // Before the child is touched; the origin correction precedes the size deduplication
+    const order = [
+      check,
+      sample.indexOf('"v1_slot_origin"'),
+      sample.search(/sample [!=]= entry\.last/),
+      sample.indexOf('submitMeasuredSize('),
+    ];
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('counts only the children bound right now', () => {
+    expect(source).toMatch(
+      platform === 'ios'
+        ? /var boundCount: Int \{ bound\.filter \{ \$0\.binding\.isBound \}\.count \}/
+        : /val boundCount: Int get\(\) = bound\.count \{ it\.binding\.isBound \}/,
+    );
   });
 
   it('numbers its host objects from 1 and never tells the SDK', () => {

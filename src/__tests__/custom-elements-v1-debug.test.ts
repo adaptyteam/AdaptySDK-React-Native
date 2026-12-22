@@ -240,6 +240,11 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
       source.match(/private (final )?class HeldBind[\s\S]*?\n {4}\}/)?.[0] ??
       '';
     expect(held).toMatch(/hostId = host\.hostId/);
+    expect(held).toMatch(
+      file === IOS_DEBUG
+        ? /weak var host: AdaptyCustomElementsV1Host\?/
+        : /val host = WeakReference\(host\)/,
+    );
     expect(source).toMatch(
       /fields\((viewId: )?entry\.viewId, (hostId: )?entry\.hostId, /,
     );
@@ -290,7 +295,39 @@ describe.each([IOS_DEBUG, KOTLIN_DEBUG])('%s latches', file => {
   });
 });
 
+describe('replace_host', () => {
+  it('checks the setup prerequisites before it retires the host on Android', () => {
+    const replace =
+      code(read(KOTLIN_DEBUG)).match(
+        /private fun replaceHost\([\s\S]*?\n {4}\}/,
+      )?.[0] ?? '';
+    const order = [
+      'if (!manager.canSetUp(view)) return null',
+      'state.stopObserving?.invoke()',
+      'state.v1 = null',
+      'manager.applySetup(',
+    ].map(call => replace.indexOf(call));
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(code(read(`${KOTLIN}/AdaptyFlowViewManager.kt`))).toMatch(
+      /fun canSetUp\(view: FlowView\): Boolean =\s+\(view\.context as\? ThemedReactContext\)\?\.currentActivity is ViewModelStoreOwner && flowUiManager != null/,
+    );
+  });
+
+  it('keeps an iOS host whose view no longer declares types', () => {
+    expect(code(read('ios/AdaptyFlowWrapperView.swift'))).toMatch(
+      /func debugReplaceHost\(\)[^\n]*\n\s+guard let host = v1Host, !isDisposed, isCustomElementHost else \{ return nil \}/,
+    );
+  });
+});
+
 describe('debug latches follow the runtime', () => {
+  it('see the current registrations of the Android module and view manager', () => {
+    const kotlin = code(read(KOTLIN_DEBUG));
+    expect(kotlin).toMatch(/@Volatile\s+private var context: WeakReference</);
+    expect(kotlin).toMatch(/@Volatile\s+private var manager: WeakReference</);
+  });
+
   it('are told when the runtime closes on both platforms', () => {
     expect(code(read('ios/AdaptyCustomElementsV1.swift'))).toMatch(
       /func closeRuntime\(\)[\s\S]*?AdaptyCustomElementsV1Debug\.runtimeClosed\(\)/,

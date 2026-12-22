@@ -120,7 +120,8 @@ final class AdaptyCustomElementsV1Host {
         self.session = session
     }
 
-    var boundCount: Int { bound.count }
+    /// Children bound right now; native may have revoked a record's binding already
+    var boundCount: Int { bound.filter { $0.binding.isBound }.count }
 
     #if DEBUG
     /// Every handle this host has bound or held so far, in that order
@@ -200,6 +201,8 @@ final class AdaptyCustomElementsV1Host {
         let child = entry.child
         // Revoked by native (slot ended or rebound): nothing to report
         guard entry.binding.isBound else { return }
+        // The child already names another slot: it is not this record's to touch
+        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child), marker.handle == entry.handle else { return }
         let size = child.bounds.size
         // The slot places the child: Fabric's origin (e.g. `start: 0` under RTL) is reset
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -209,7 +212,6 @@ final class AdaptyCustomElementsV1Host {
             ]))
             child.center = center
         }
-        guard let marker = AdaptyCustomElementsV1.slotMarker(of: child), marker.handle == entry.handle else { return }
         let sample = Sample(size: size, token: marker.token)
         guard sample != entry.last else { return }
         entry.last = sample

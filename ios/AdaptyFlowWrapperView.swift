@@ -138,7 +138,7 @@ public final class AdaptyFlowWrapperView: UIView {
     /// A new incarnation of this host under the same view id: its session ends the current one at
     /// once; the old host objects are kept for the late close of `debugCloseRetired()`
     func debugReplaceHost() -> (retired: AdaptyCustomElementsV1Host, current: AdaptyCustomElementsV1Host?)? {
-        guard let host = v1Host, !isDisposed else { return nil }
+        guard let host = v1Host, !isDisposed, isCustomElementHost else { return nil }
         debugRetired.append(host)
         v1Host = nil
         session = nil

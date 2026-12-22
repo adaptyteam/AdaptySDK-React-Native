@@ -99,7 +99,8 @@ internal class CustomElementsV1Host(
     var isClosed = false
         private set
 
-    val boundCount: Int get() = bound.size
+    /** Children bound right now; native may have revoked a record's binding already */
+    val boundCount: Int get() = bound.count { it.binding.isBound }
 
     /** Binds a slot child; a non-slot child, a stale handle or a failed insertion leaves it unbound. */
     fun mount(child: View) {
@@ -166,6 +167,8 @@ internal class CustomElementsV1Host(
         val child = entry.child
         // Revoked by native (slot ended or rebound): nothing to report
         if (!entry.binding.isBound) return
+        // The child already names another slot: it is not this record's to touch
+        val token = slotMarkerV1(child)?.takeIf { it.handle == entry.handle }?.token ?: return
         val width = child.width
         val height = child.height
         // Origin first, before the comparison: the same offset arriving twice is corrected twice
@@ -175,7 +178,6 @@ internal class CustomElementsV1Host(
             }
             child.layout(0, 0, width, height)
         }
-        val token = slotMarkerV1(child)?.takeIf { it.handle == entry.handle }?.token ?: return
         val sample = Sample(width, height, token)
         if (sample == entry.last) return
         entry.last = sample
