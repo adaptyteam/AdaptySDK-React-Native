@@ -121,7 +121,7 @@ class AdaptyFlowViewManager : ViewGroupManager<FlowView>() {
         state(view).types = types?.let { array ->
             (0 until array.size())
                 .filter { array.getType(it) == ReadableType.String }
-                .mapNotNull { array.getString(it)?.takeIf(String::isNotEmpty) }
+                .mapNotNull { array.getString(it) }
                 .toSet()
         }.orEmpty()
     }

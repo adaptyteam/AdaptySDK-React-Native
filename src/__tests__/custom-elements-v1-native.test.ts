@@ -147,6 +147,15 @@ describe('android v1 wiring', () => {
     expect(manager).not.toContain('openForSetup');
   });
 
+  it('drops only the declared types that are not strings, an empty one stays', () => {
+    const setter =
+      manager.match(/fun setCustomElementTypes\([\s\S]*?\n {4}\}/)?.[0] ?? '';
+    expect(setter).toMatch(
+      /\.filter \{ array\.getType\(it\) == ReadableType\.String \}\s+\.mapNotNull \{ array\.getString\(it\) \}\s+\.toSet\(\)/,
+    );
+    expect(setter).not.toMatch(/isNotEmpty|isNotBlank|isNullOr/);
+  });
+
   it('sets up every flow through one call that follows the session', () => {
     expect(manager.match(/flowUiManager\.setupFlowView\(/g)).toHaveLength(1);
     expect(manager).toMatch(
