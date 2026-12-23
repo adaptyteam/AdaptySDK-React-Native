@@ -49,6 +49,12 @@ export interface AdaptyCustomElementProps {
    * input). The SDK blocks touch, focus and accessibility of a disabled slot
    * (its slot view gets `pointerEvents="none"` and is hidden from
    * accessibility); reflect it in the controls (`editable`, `disabled`) too.
+   * On Android a press that starts just after the flow disabled the element,
+   * before React has applied it, can still run `onPress`; the SDK does not
+   * accept its message (`sendMessage` resolves `false`). Put an action that
+   * must not happen twice, or not while disabled, behind the answer:
+   * `if (await sendMessage(message)) { … }`. A press handler without a message
+   * needs its own guard.
    * On Android it can be `false` during a fade-in while `sendMessage` is still
    * accepted: sending follows `ui_enabled`, not opacity.
    */
