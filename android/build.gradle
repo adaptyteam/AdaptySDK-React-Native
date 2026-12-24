@@ -122,7 +122,7 @@ dependencies {
     api platform('io.adapty:adapty-bom:4.8.1')
     implementation 'io.adapty:android-sdk'
     implementation 'io.adapty:android-ui'
-    implementation 'io.adapty.internal:crossplatform:4.8.0'
+    implementation 'io.adapty.internal:crossplatform:4.8.1'
 
     // Compatible with older and newer RN
     //noinspection GradleDynamicVersion
