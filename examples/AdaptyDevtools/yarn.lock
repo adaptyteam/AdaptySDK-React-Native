@@ -5126,6 +5126,11 @@ loose-envify@^1.0.0, loose-envify@^1.4.0:
   dependencies:
     js-tokens "^3.0.0 || ^4.0.0"
 
+lottie-react-native@7.5.3:
+  version "7.5.3"
+  resolved "https://registry.yarnpkg.com/lottie-react-native/-/lottie-react-native-7.5.3.tgz#80c5a6a0fec4c3472bebadb33c68ce8960536554"
+  integrity sha512-i782JgJX16Oizfrt3uYopsiq8656gyST8SNcxQEvOSfviSx8VHkGlBBSVeYFrNpO2/dOklJIugCfX/7PC5CmwA==
+
 lru-cache@^5.1.1:
   version "5.1.1"
   resolved "https://registry.npmjs.org/lru-cache/-/lru-cache-5.1.1.tgz"

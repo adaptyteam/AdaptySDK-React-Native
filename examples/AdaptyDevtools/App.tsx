@@ -15,6 +15,7 @@ import adaptyVersion from 'react-native-adapty/dist/version';
 
 import { readCredentials, readPlacementId, useJsLogs } from './src/helpers';
 
+import LottieScreen from './src/lottie/LottieScreen';
 import HomeScreen from './src/screens/Home';
 import LogsScreen from './src/screens/Logs';
 import LogPayloadScreen from './src/screens/LogPayload';
@@ -80,9 +81,11 @@ const App: React.FC = () => {
             component={HomeScreen}
             options={{
               title: `react-native-adapty@${adaptyVersion}`,
-              headerRight: () => <HeaderRightButton />,
+              headerLeft: () => <HeaderButton title="Lottie" screen="Lottie" />,
+              headerRight: () => <HeaderButton title="Logs" screen="Logs" />,
             }}
           />
+          <Stack.Screen name="Lottie" component={LottieScreen} />
           <Stack.Screen
             name="Logs"
             options={{
@@ -107,10 +110,13 @@ const App: React.FC = () => {
   );
 };
 
-const HeaderRightButton: React.FC = () => {
+const HeaderButton: React.FC<{ title: string; screen: string }> = ({
+  title,
+  screen,
+}) => {
   const navigation = useNavigation<any>();
 
-  return <Button title="Logs" onPress={() => navigation.navigate('Logs')} />;
+  return <Button title={title} onPress={() => navigation.navigate(screen)} />;
 };
 
 export default App;

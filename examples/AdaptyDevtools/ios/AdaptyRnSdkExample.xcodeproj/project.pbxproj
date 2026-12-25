@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		34167C2D90E640D2812C5709 /* ios_fallback.json in Resources */ = {isa = PBXBuildFile; fileRef = 3FC0B409DB974A95B1B568AD /* ios_fallback.json */; };
+		4D486069B53F4326AEFF4C7C /* lottie_fallback.json in Resources */ = {isa = PBXBuildFile; fileRef = F22A288EC0A2459FBCFE5677 /* lottie_fallback.json */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		7AA224FBB56EFBDA085A031A /* libPods-AdaptyRnSdkExample.a in Frameworks */ = {isa = PBXBuildFile; fileRef = EAFB2C43AC757E26EED9AB08 /* libPods-AdaptyRnSdkExample.a */; };
@@ -29,6 +30,7 @@
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = AdaptyRnSdkExample/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		EAFB2C43AC757E26EED9AB08 /* libPods-AdaptyRnSdkExample.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-AdaptyRnSdkExample.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		F22A288EC0A2459FBCFE5677 /* lottie_fallback.json */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = lottie_fallback.json; path = ../assets/ios/lottie_fallback.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +101,7 @@
 			isa = PBXGroup;
 			children = (
 				3FC0B409DB974A95B1B568AD /* ios_fallback.json */,
+				F22A288EC0A2459FBCFE5677 /* lottie_fallback.json */,
 			);
 			name = Resources;
 			path = "";
@@ -177,6 +180,7 @@
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				8437EBA135A031D05633AC4F /* PrivacyInfo.xcprivacy in Resources */,
 				34167C2D90E640D2812C5709 /* ios_fallback.json in Resources */,
+				4D486069B53F4326AEFF4C7C /* lottie_fallback.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

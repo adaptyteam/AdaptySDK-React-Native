@@ -1,0 +1,196 @@
+{
+  "meta": {
+    "version": 12,
+    "response_created_at": 1766500000000,
+    "developer_ids": [
+      "lottie-example"
+    ]
+  },
+  "data": {
+    "lottie-example": {
+      "meta": {
+        "placement": {
+          "developer_id": "lottie-example",
+          "audience_name": "All Users",
+          "placement_audience_version_id": "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0002",
+          "revision": 1,
+          "ab_test_name": "lottie-example"
+        }
+      },
+      "data": [
+        {
+          "variation_id": "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0003",
+          "weight": 100,
+          "flow_id": "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0004",
+          "flow_name": "lottie-example",
+          "flow_version_id": "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0005",
+          "variations": [],
+          "ui_schema": {
+            "layouts": [
+              {
+                "flow_layout_id": "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0001"
+              }
+            ],
+            "grids": [
+              {
+                "platforms": "all",
+                "devices": "all",
+                "cells": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "ui_builder": {
+    "7d3c1a52-0d0b-4a5e-9d53-3f1f6a1c0001": {
+      "format": "5.2.0",
+      "assets": [
+        {
+          "type": "color",
+          "id": "$white",
+          "value": "#FFFFFFFF"
+        },
+        {
+          "type": "color",
+          "id": "$black",
+          "value": "#1C1C1EFF"
+        },
+        {
+          "type": "color",
+          "id": "$accent",
+          "value": "#6B4FDEFF"
+        },
+        {
+          "type": "color",
+          "id": "$background",
+          "value": "#FFDD33FF"
+        },
+        {
+          "type": "data",
+          "id": "$animation",
+          "format": "video/lottie+json",
+          "value": "eyJ2IjoiNS43LjAiLCJmciI6MzAsImlwIjowLCJvcCI6NjAsInciOjIwMCwiaCI6MjAwLCJubSI6InNxdWFyZSIsImRkZCI6MCwiYXNzZXRzIjpbXSwibGF5ZXJzIjpbeyJkZGQiOjAsImluZCI6MSwidHkiOjQsIm5tIjoic3F1YXJlIiwic3IiOjEsImlwIjowLCJvcCI6NjAsInN0IjowLCJibSI6MCwia3MiOnsibyI6eyJhIjowLCJrIjoxMDB9LCJhIjp7ImEiOjAsImsiOlswLDAsMF19LCJzIjp7ImEiOjAsImsiOlsxMDAsMTAwLDEwMF19LCJyIjp7ImEiOjEsImsiOlt7InQiOjAsInMiOlswXSwiaSI6eyJ4IjpbMC41XSwieSI6WzFdfSwibyI6eyJ4IjpbMC41XSwieSI6WzBdfX0seyJ0Ijo2MCwicyI6WzM2MF19XX0sInAiOnsiYSI6MSwiayI6W3sidCI6MCwicyI6WzUwLDEwMCwwXSwiaSI6eyJ4IjpbMC41XSwieSI6WzFdfSwibyI6eyJ4IjpbMC41XSwieSI6WzBdfX0seyJ0IjozMCwicyI6WzE1MCwxMDAsMF0sImkiOnsieCI6WzAuNV0sInkiOlsxXX0sIm8iOnsieCI6WzAuNV0sInkiOlswXX19LHsidCI6NjAsInMiOls1MCwxMDAsMF19XX19LCJzaGFwZXMiOlt7InR5IjoiZ3IiLCJubSI6ImciLCJpdCI6W3sidHkiOiJyYyIsInAiOnsiYSI6MCwiayI6WzAsMF19LCJzIjp7ImEiOjAsImsiOls2MCw2MF19LCJyIjp7ImEiOjAsImsiOjEyfX0seyJ0eSI6ImZsIiwiYyI6eyJhIjowLCJrIjpbMC40MiwwLjMxLDAuODcsMV19LCJvIjp7ImEiOjAsImsiOjEwMH0sInIiOjF9LHsidHkiOiJ0ciIsInAiOnsiYSI6MCwiayI6WzAsMF19LCJhIjp7ImEiOjAsImsiOlswLDBdfSwicyI6eyJhIjowLCJrIjpbMTAwLDEwMF19LCJyIjp7ImEiOjAsImsiOjB9LCJvIjp7ImEiOjAsImsiOjEwMH19XX1dfV19"
+        }
+      ],
+      "localizations": [
+        {
+          "id": "en",
+          "is_right_to_left": false,
+          "strings": [
+            {
+              "id": "title",
+              "value": "adapty.lottie in a flow"
+            },
+            {
+              "id": "fallback",
+              "value": "Lottie addon is not installed"
+            },
+            {
+              "id": "close",
+              "value": "Close"
+            }
+          ]
+        }
+      ],
+      "default_localization": "en",
+      "screens": {
+        "screen_main": {
+          "layout_behaviour": "flat",
+          "background": [
+            {
+              "content": {
+                "type": "box",
+                "width": {
+                  "fill_max": true
+                },
+                "height": {
+                  "fill_max": true
+                },
+                "decorator": {
+                  "type": "rect",
+                  "background": "$background"
+                }
+              }
+            }
+          ],
+          "content": {
+            "type": "v_stack",
+            "spacing": 32,
+            "h_align": "center",
+            "content": [
+              {
+                "type": "text",
+                "string_id": "title",
+                "color": "$black",
+                "size": 20,
+                "align": "center"
+              },
+              {
+                "type": "box",
+                "width": 240,
+                "height": 240,
+                "content": {
+                  "type": "custom",
+                  "custom_type": "adapty.lottie",
+                  "custom_id": "hero",
+                  "assets": {
+                    "animation": "$animation"
+                  },
+                  "payload": "{\"loop\":\"loop\"}",
+                  "fallback": {
+                    "type": "text",
+                    "string_id": "fallback",
+                    "color": "$black",
+                    "size": 15,
+                    "align": "center"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "action": {
+                  "func": "SDK.closeAll",
+                  "params": {},
+                  "scope": "global"
+                },
+                "content": {
+                  "type": "box",
+                  "width": 160,
+                  "height": 48,
+                  "decorator": {
+                    "type": "rect",
+                    "background": "$accent",
+                    "rect_corner_radius": 12
+                  },
+                  "content": {
+                    "type": "text",
+                    "string_id": "close",
+                    "color": "$white",
+                    "size": 17,
+                    "align": "center"
+                  }
+                }
+              }
+            ],
+            "padding": [
+              0,
+              160,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      "scripts": [
+        {
+          "type": "js",
+          "content": "SDK.openScreen({ instanceId: \"screen_main\", type: \"screen_main\", transitionId: \"legacy-first-open\" });"
+        }
+      ]
+    }
+  }
+}

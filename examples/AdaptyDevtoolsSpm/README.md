@@ -87,6 +87,26 @@ committing.
 `react-native-screens` and `react-native-safe-area-context` ship their own `Package.swift`, which
 `npx react-native spm` uses as is, so nothing is scaffolded or patched.
 
+## Lottie in flows
+
+The `Lottie` screen shows two animations: one of `lottie-react-native` and, by the button (iOS only), one
+of the `adapty.lottie` element of a flow. The flow is bundled in `assets/ios/lottie_fallback.json`, no setup
+in the Adapty Dashboard is needed. Its animation is `src/lottie/animation.json` in base64.
+
+The screen is in `src/lottie/`, so it is mirrored from `examples/AdaptyDevtools` like the rest of
+`src/`, see [JS sources](#js-sources).
+
+Without the addon [`react-native-adapty-lottie`](https://github.com/adaptyteam/AdaptySDK-React-Native-Lottie)
+the flow shows the fallback of the element. The addon is not published yet, so it is not in
+`package.json`. To try it, install it from a checkout, `ADDON` is the path to it. Do not commit the
+changes of `package.json` and `yarn.lock`:
+
+```sh
+ADDON=../../../AdaptySDK-React-Native-Lottie
+yarn add "file:$ADDON/$(cd "$ADDON" && npm pack | tail -1)"
+yarn update-sdk-full && yarn update-native-modules
+```
+
 ## Kids Mode
 
 **This example builds with Kids Mode OFF — the same trait configuration shipping users get.**

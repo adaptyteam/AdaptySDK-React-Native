@@ -4,6 +4,10 @@
     {
       "path": "assets/ios/ios_fallback.json",
       "sha1": "51e5dbfc2797f13829c7cdbb879872f41c989bff"
+    },
+    {
+      "path": "assets/ios/lottie_fallback.json",
+      "sha1": "cececbaf73b9a04f3ba9613197f1587802bdfdf8"
     }
   ]
 }
