@@ -80,7 +80,7 @@ The `Lottie` screen (`src/lottie/`) shows two animations: one of `lottie-react-n
 button (iOS only), one of the `adapty.lottie` element of a flow. The flow is bundled in
 `assets/ios/lottie_fallback.json`.
 
-Without the addon [`react-native-adapty-lottie`](https://github.com/adaptyteam/AdaptySDK-React-Native-Lottie)
+Without the addon [`react-native-adapty-lottie`](https://github.com/adaptyteam/AdaptySDK-Addon-Lottie/tree/main/react-native)
 the flow shows the fallback of the element. The addon is not published yet. To try it, install it from
 a checkout as in the [SwiftPM example](../AdaptyDevtoolsSpm/README.md#lottie-in-flows). The commands are
 the same, here `yarn update-native-modules` runs `pod install`. Do not commit the changes of

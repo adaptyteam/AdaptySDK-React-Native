@@ -96,13 +96,13 @@ in the Adapty Dashboard is needed. Its animation is `src/lottie/animation.json` 
 The screen is in `src/lottie/`, so it is mirrored from `examples/AdaptyDevtools` like the rest of
 `src/`, see [JS sources](#js-sources).
 
-Without the addon [`react-native-adapty-lottie`](https://github.com/adaptyteam/AdaptySDK-React-Native-Lottie)
+Without the addon [`react-native-adapty-lottie`](https://github.com/adaptyteam/AdaptySDK-Addon-Lottie/tree/main/react-native)
 the flow shows the fallback of the element. The addon is not published yet, so it is not in
 `package.json`. To try it, install it from a checkout, `ADDON` is the path to it. Do not commit the
 changes of `package.json` and `yarn.lock`:
 
 ```sh
-ADDON=../../../AdaptySDK-React-Native-Lottie
+ADDON=../../../AdaptySDK-Addon-Lottie/react-native
 yarn add "file:$ADDON/$(cd "$ADDON" && npm pack | tail -1)"
 yarn update-sdk-full && yarn update-native-modules
 ```
