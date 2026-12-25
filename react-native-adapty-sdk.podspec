@@ -36,7 +36,7 @@ Pod::Spec.new do |s|
   elsif defined?(spm_dependency)
     spm_dependency(s,
       url: 'https://github.com/adaptyteam/AdaptySDK-iOS.git',
-      requirement: { kind: 'exactVersion', version: adapty_ios_version },
+      requirement: { kind: 'branch', branch: 'feature/uibuilder_5_3' },
       products: ['Adapty', 'AdaptyUI', 'AdaptyPlugin']
     )
   else
