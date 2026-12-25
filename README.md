@@ -141,7 +141,7 @@ Expo — enable the config plugin option, then run `npx expo prebuild`:
 ### Lottie addon for flows (iOS, optional)
 
 To play Lottie animations placed in a flow, install the addon
-[react-native-adapty-lottie](https://github.com/adaptyteam/AdaptySDK-React-Native-Lottie). No code is needed. Apps that do not install it do not get Lottie among their dependencies.
+[react-native-adapty-lottie](https://github.com/adaptyteam/AdaptySDK-Addon-Lottie/tree/main/react-native). No code is needed. Apps that do not install it do not get Lottie among their dependencies.
 
 ## Integrate IAPs within a few hours without server coding
 
