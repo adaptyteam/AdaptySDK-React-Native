@@ -135,7 +135,7 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "@adapty/core": "4.8.0",
+    "@adapty/core": "4.9.0",
     "tslib": "^2.5.0"
   },
   "peerDependencies": {
